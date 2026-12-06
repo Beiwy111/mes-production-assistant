@@ -8,7 +8,7 @@ import requests
 from playwright.sync_api import expect, sync_playwright
 
 
-def verify(page, zero, positive, local_yolo=False):
+def verify(page, zero, positive):
     prompt = "看下这个屏幕，缺陷情况怎么样"
     field = page.get_by_role("textbox", name="输入问题")
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin="http://localhost:5173")
@@ -41,8 +41,7 @@ def verify(page, zero, positive, local_yolo=False):
         else:
             page.locator("input[type=file]").set_input_files(image)
         expect(page.get_by_alt_text("待发送的图片")).to_be_visible()
-        if local_yolo:
-            page.get_by_label("图片分析方式").select_option("screen")
+        assert page.get_by_label("图片分析方式").count() == 0
         field.fill(prompt)
         with page.expect_response(lambda r: r.url.endswith("/assistant-v2/images/ask"), timeout=150000) as received:
             page.get_by_role("button", name="发送问题").click()
@@ -52,8 +51,7 @@ def verify(page, zero, positive, local_yolo=False):
         count = int(data["detectionCount"])
         assert (count > 0) == should_detect
         assert "怎么验证" in data["answer"]
-        if not local_yolo:
-            assert all(section in data["answer"] for section in ("画面观察", "可能原因"))
+        assert all(section in data["answer"] for section in ("画面观察", "可能原因"))
         expect(page.locator(".user-bubble").last).to_have_text(prompt)
         frame = page.locator("figure.detection-frame").last
         expect(frame).to_be_visible()
@@ -74,7 +72,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zero", type=Path, required=True)
     parser.add_argument("--positive", type=Path, required=True)
-    parser.add_argument("--local-yolo", action="store_true", help="Verify clipboard and annotations using only the local detector.")
     args = parser.parse_args()
     with requests.Session() as client, sync_playwright() as pw:
         client.trust_env = False
@@ -90,7 +87,7 @@ if __name__ == "__main__":
             page.evaluate("([t,u])=>{sessionStorage.setItem('token',t);sessionStorage.setItem('userInfo',JSON.stringify(u))}",
                           [auth["token"], user])
             page.goto("http://localhost:5173/assistant")
-            verify(page, args.zero, args.positive, args.local_yolo)
+            verify(page, args.zero, args.positive)
             print("Both annotated frames restored and the follow-up used the latest photo.")
             browser.close()
         finally:

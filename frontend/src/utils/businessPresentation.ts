@@ -5,7 +5,7 @@ export type BusinessRow = Record<string, unknown>
 export interface BusinessColumn { key: string; label: string }
 export interface BusinessTable {
   key: string; domain: string; label: string; rows: BusinessRow[]; columns: BusinessColumn[]
-  total: string | null; returned: string | null; partial: boolean; notes: string[]
+  total: string | null; returned: string | null; partial: boolean; displayLimited?: boolean; notes: string[]
 }
 export interface BusinessSnapshot { tables: BusinessTable[]; notices: string[]; checkedAt: string; unavailable: boolean }
 // This is a view of existing payloads, not a second API contract.
@@ -159,6 +159,10 @@ export function businessSnapshot(message: BusinessMessage | null | undefined): B
       }), total: null, returned: null, partial: false, notes: [] })
   }
   snapshot.notices = strings(result.missing).map(warningLabel)
+  for (const data of Object.values(facts) as any[]) {
+    if (typeof data?.overview?.querySummary === 'string') snapshot.notices.push(`查询条件：${data.overview.querySummary}`)
+    if (typeof data?.queryConclusion === 'string') snapshot.notices.push(data.queryConclusion)
+  }
   for (const [key, domain, label, source] of [
     ['work-materials','supply','所选工单物料需求与账面缺口',facts.inventory?.materialRows],
     ['work-steps','production','工序完成情况',facts.production?.stepCoverage],
@@ -167,7 +171,7 @@ export function businessSnapshot(message: BusinessMessage | null | undefined): B
     const rows = rowsOf(source)
     if (rows.length) snapshot.tables.push({key,domain,label,rows,columns:columnsFor(rows),total:null,returned:null,partial:false,notes:[]})
   }
-  for (const conclusion of [facts.quality?.traceConclusion, facts.production?.traceConclusion, facts.inventory?.traceConclusion])
+  for (const conclusion of [facts.quality?.traceConclusion, facts.production?.traceConclusion, facts.inventory?.traceConclusion, facts.order?.traceConclusion])
     if (typeof conclusion === 'string') snapshot.notices.push(conclusion)
   if (Array.isArray(facts.production?.dispatchRows)) {
     const rows = rowsOf(facts.production.dispatchRows)
@@ -177,11 +181,16 @@ export function businessSnapshot(message: BusinessMessage | null | undefined): B
   }
   if (Array.isArray(facts.order?.crossOrderRisk)) {
     const rows = rowsOf(facts.order.crossOrderRisk)
-    snapshot.tables.push({ key: 'cross-order-risk', domain: 'order', label: '订单交付风险', rows,
+    snapshot.tables.push({ key: 'cross-order-risk', domain: 'order', label: facts.order?.overview?.deliveryCondition?.kind === 'OVERDUE' ? '逾期订单明细' : '订单交付风险', rows,
       columns: columnsFor(rows), total: null, returned: null, partial: false, notes: [] })
     snapshot.notices.push('按订单行核对当前发货记录与要求日期；不代表产能承诺或已分配共享库存。')
   }
   snapshot.notices.push(...strings(facts.order?.resourceLimitations))
+  if (Array.isArray(facts.order?.unknownDeliveryOrders) && facts.order.unknownDeliveryOrders.length) {
+    const rows=rowsOf(facts.order.unknownDeliveryOrders)
+    snapshot.tables.push({key:'unknown-delivery-orders',domain:'order',label:'交付状态待核实的订单',rows,
+      columns:columnsFor(rows),total:rows.length,returned:rows.length,partial:false,notes:['缺少有效交期或无法确定剩余交付量；同一订单的其他行仍可能已确认逾期，两个列表不能直接相加。']})
+  }
   for (const [key, domain, label, data] of [
     ['shared-material', 'supply', '共享物料供料情景', facts.shared_material],
     ['capacity-conflicts', 'production', '跨订单排程冲突', facts.capacity_conflicts],
@@ -211,6 +220,11 @@ export function businessSnapshot(message: BusinessMessage | null | undefined): B
     const countMismatch = !Array.isArray(raw.rows) || raw.rows.length !== overview.rows.length ||
       raw.returnedRecords == null || raw.totalRecords == null ||
       String(raw.returnedRecords) !== String(overview.rows.length) || String(raw.totalRecords) !== String(overview.rows.length)
+    const displayLimited = raw.sourceComplete === true && raw.complete !== false &&
+      Array.isArray(raw.rows) && raw.rows.length === overview.rows.length &&
+      String(raw.returnedRecords) === String(overview.rows.length) && /^\d+$/.test(String(raw.totalRecords)) &&
+      BigInt(raw.totalRecords) >= BigInt(overview.rows.length) &&
+      (overview.truncated || BigInt(raw.totalRecords) > BigInt(overview.rows.length))
     const notes = [overview.period, overview.countBasis, overview.quantityBasis]
     if (overview.hasRange) notes.push(`按${overview.dateField}筛选：${overview.start}（含）至 ${overview.end}（不含）；时区 ${overview.timeZone}`)
     if (overview.keyword) notes.push(`查询关键词：${evidenceValue(overview.keyword)}`)
@@ -218,7 +232,8 @@ export function businessSnapshot(message: BusinessMessage | null | undefined): B
     snapshot.tables.push({ key: `${overview.key}-overview`, domain: overview.key,
       label: overview.key === 'production' ? '生产工单' : `${overview.label}明细`, rows: overview.rows,
       columns: columnsFor(overview.rows, overview.key === 'production', raw.dateField), total: overview.total,
-      returned: overview.returned, partial: overview.truncated || countMismatch || raw.complete === false,
+      returned: overview.returned, partial: overview.truncated || countMismatch || raw.complete === false || raw.sourceComplete === false,
+      displayLimited,
       notes: notes.filter(Boolean) })
     snapshot.notices.push(...strings(facts[overview.key].warnings).map(warningLabel))
   }

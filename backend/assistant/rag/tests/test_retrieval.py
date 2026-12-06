@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 from qdrant_client import QdrantClient
@@ -59,6 +60,27 @@ def test_hybrid_uses_same_release_visibility_and_withdrawal_boundary(tmp_path):
     assert result['hits'][0]['evidence_ref'] == 'a'*32 + ':P01:c1'
     (tmp_path / 'withdrawn.json').write_text(json.dumps(['P01']))
     assert store.hybrid_query('Evidence', 5)['hits'] == []
+
+
+def test_hybrid_preserves_rrf_order_and_actual_vector_scores_only(tmp_path, monkeypatch):
+    store, client = make_store(tmp_path)
+    payload = store.evidence('a'*32, 'c1')
+    # Reuse the valid stored source payload rather than browser evidence metadata.
+    rows, _ = client.scroll('test', scroll_filter=store._filter(store.active()), with_payload=True)
+    payload = rows[0].payload
+    docs = [{**payload, 'chunk_id': 'c1', 'text': 'semantic context only'},
+            {**payload, 'chunk_id': 'c2', 'text': 'needle plus many unrelated context words'},
+            {**payload, 'chunk_id': 'c3', 'text': 'needle needle needle'}]
+    candidates = [SimpleNamespace(payload=docs[0], score=.91), SimpleNamespace(payload=docs[1], score=.71)]
+    monkeypatch.setattr(client, 'query_points', lambda **kwargs: SimpleNamespace(points=candidates))
+    monkeypatch.setattr(client, 'scroll', lambda *args, **kwargs: ([SimpleNamespace(payload=doc) for doc in docs], None))
+    hits = store.hybrid_query('needle', 3)['hits']
+    # c2 participates in both rankings and remains first even with lower cosine.
+    assert [hit['chunk_id'] for hit in hits] == ['c2', 'c1', 'c3']
+    assert [hit['retrieval_rank'] for hit in hits] == [1, 2, 3]
+    assert [(hit['score'], hit['score_kind']) for hit in hits[:2]] == [(.71, 'cosine'), (.91, 'cosine')]
+    assert 'score' not in hits[2] and 'score_kind' not in hits[2]
+    assert 'score' not in store._hit(docs[0], 'a'*32)  # source lookup is not a query measurement
 
 
 def test_model_mismatch_and_corrupt_manifest_fail_closed(tmp_path):

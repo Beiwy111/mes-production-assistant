@@ -51,8 +51,22 @@ class FaceAuthIntegrationTest {
     final AtomicInteger detectStatus = new AtomicInteger(200);
     final AtomicInteger deleteStatus = new AtomicInteger(200);
     final AtomicInteger enrollStatus = new AtomicInteger(200);
+    final AtomicInteger probeStatus = new AtomicInteger(200);
+    final AtomicInteger probeCalls = new AtomicInteger();
     final AtomicReference<String> lastVerifyPath = new AtomicReference<>();
     final AtomicReference<JsonNode> overrideSimilarity = new AtomicReference<>();
+    final AtomicReference<JsonNode> livenessResponse = new AtomicReference<>();
+    final AtomicReference<JsonNode> livenessRequest = new AtomicReference<>();
+    final AtomicReference<String> livenessUpgrade = new AtomicReference<>();
+    final AtomicReference<String> livenessHttp2Settings = new AtomicReference<>();
+    final AtomicInteger livenessStatus = new AtomicInteger(200);
+    final AtomicInteger livenessCalls = new AtomicInteger();
+    final AtomicInteger healthStatus = new AtomicInteger(200);
+    final AtomicInteger healthDelayMillis = new AtomicInteger();
+    final java.util.concurrent.CountDownLatch healthStarted = new java.util.concurrent.CountDownLatch(1);
+    final AtomicReference<String> healthVersion = new AtomicReference<>("sfaf-b6d5f04ad787-v1");
+    final AtomicInteger livenessDelayMillis = new AtomicInteger();
+    final List<String> loginStages = new java.util.concurrent.CopyOnWriteArrayList<>();
     HttpServer remote;
     JdbcTemplate jdbc;
     JdbcFaceStore store;
@@ -62,6 +76,123 @@ class FaceAuthIntegrationTest {
     MockMvc mvc;
     String aliceToken, bobToken, adminToken, aliceImage, bobImage;
     record Example(String subject, byte[] image) { }
+
+    @Test void faceLoginRequiresConfiguredLivenessEvenWhenCalledDirectly() throws Exception {
+        enroll(aliceToken, aliceImage);
+        String nonce = challenge("fiction_alice");
+        props.setLivenessApiKey("");
+        JsonNode response = login("fiction_alice", aliceImage, nonce);
+        assertEquals(503, response.path("code").asInt());
+        assertFalse(response.path("data").has("token"));
+        assertNull(lastVerifyPath.get());
+        assertFalse(passwordLogin("fiction_alice").isBlank());
+    }
+
+    @Test void directLoginChecksSameServerDecodedImageAndTrustedBoxBeforeIdentity() throws Exception {
+        enroll(aliceToken, aliceImage); loginStages.clear();
+        Map<String, Object> payload = new HashMap<>(Map.of("username", "fiction_alice", "imageBase64", aliceImage,
+                "challengeId", challenge("fiction_alice"), "consent", true, "consentVersion", FaceAuthService.CONSENT_VERSION));
+        payload.put("livenessPassed", true); payload.put("box", Map.of("x", 0, "y", 0, "width", 1, "height", 1));
+        JsonNode result = request("POST", "/auth/face/login", null, payload);
+        assertEquals(200, result.path("code").asInt()); assertTrue(result.path("data").hasNonNull("token"));
+        assertEquals(List.of("detect", "liveness", "verify"), loginStages);
+        assertNull(livenessUpgrade.get(), "PAD must not request h2c upgrade from the HTTP/1.1 sidecar");
+        assertNull(livenessHttp2Settings.get(), "PAD must not send HTTP2-Settings to the sidecar");
+        JsonNode submitted = livenessRequest.get();
+        assertEquals(json.valueToTree(Map.of("x", 80, "y", 60, "width", 220, "height", 240)), submitted.path("box"));
+        assertArrayEquals(examples.get(store.find(1).imageId()).image(), Base64.getDecoder().decode(submitted.path("image").asText()));
+        assertEquals(401, login("fiction_alice", aliceImage, payload.get("challengeId").toString()).path("code").asInt());
+    }
+
+    @Test void spoofOrOneWeakEnsembleModelCannotReachIdentityOrIssueToken() throws Exception {
+        enroll(aliceToken, aliceImage);
+        for (JsonNode verdict : List.<JsonNode>of(
+                json.valueToTree(Map.of("modelVersion", "sfaf-b6d5f04ad787-v1", "label", "spoof", "liveScore", .99, "modelScores", List.of(.99, .99))),
+                json.valueToTree(Map.of("modelVersion", "sfaf-b6d5f04ad787-v1", "label", "live", "liveScore", .94, "modelScores", List.of(.89, .99))))) {
+            livenessResponse.set(verdict);
+            JsonNode result = login("fiction_alice", aliceImage);
+            assertEquals(401, result.path("code").asInt()); assertFalse(result.path("data").has("token"));
+            assertNull(lastVerifyPath.get());
+        }
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM mes_face_audit WHERE event_type='LOGIN' AND result_code='LIVENESS_REJECTED'", Integer.class));
+    }
+
+    @Test void malformedLivenessScoresAndVerdictsFailClosed() throws Exception {
+        enroll(aliceToken, aliceImage); props.setMaxFailures(30);
+        JsonNode good = livenessResponse.get().deepCopy();
+        List<JsonNode> bad = new ArrayList<>();
+        for (Object value : List.of("0.99", true, -0.1, 1.1, Double.NaN, Double.POSITIVE_INFINITY)) {
+            var result = (com.fasterxml.jackson.databind.node.ObjectNode) good.deepCopy();
+            result.set("modelScores", json.valueToTree(List.of(value, .98))); bad.add(result);
+        }
+        for (String field : List.of("modelVersion", "modelScores", "liveScore", "label")) {
+            var result = (com.fasterxml.jackson.databind.node.ObjectNode) good.deepCopy(); result.remove(field); bad.add(result);
+        }
+        var inconsistent = (com.fasterxml.jackson.databind.node.ObjectNode) good.deepCopy(); inconsistent.put("liveScore", 1); bad.add(inconsistent);
+        var oneModel = (com.fasterxml.jackson.databind.node.ObjectNode) good.deepCopy(); oneModel.set("modelScores", json.valueToTree(List.of(.99))); bad.add(oneModel);
+        var wrongModel = (com.fasterxml.jackson.databind.node.ObjectNode) good.deepCopy(); wrongModel.put("modelVersion", "unknown-model"); bad.add(wrongModel);
+        for (JsonNode value : bad) {
+            livenessResponse.set(value);
+            JsonNode result = login("fiction_alice", aliceImage);
+            assertEquals(503, result.path("code").asInt()); assertFalse(result.path("data").has("token")); assertNull(lastVerifyPath.get());
+        }
+    }
+
+    @Test void livenessOutageRedirectTimeoutAndOversizedResponseFailClosed() throws Exception {
+        enroll(aliceToken, aliceImage); props.setMaxFailures(10);
+        for (int code : List.of(503, 302, 401)) {
+            livenessStatus.set(code); JsonNode result = login("fiction_alice", aliceImage);
+            assertEquals(503, result.path("code").asInt()); assertFalse(result.path("data").has("token")); assertNull(lastVerifyPath.get());
+        }
+        livenessStatus.set(200);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) livenessResponse.get()).put("padding", "x".repeat(9000));
+        assertEquals(503, login("fiction_alice", aliceImage).path("code").asInt());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) livenessResponse.get()).remove("padding");
+        props.setLivenessTimeoutSeconds(1); livenessDelayMillis.set(1500);
+        assertEquals(503, login("fiction_alice", aliceImage).path("code").asInt()); assertNull(lastVerifyPath.get());
+    }
+
+    @Test void capabilitiesRequireActualHealthyPadAndConfigurationDoesNotChangeBindingScope() throws Exception {
+        String scope = props.serviceScope(); healthStatus.set(503);
+        JsonNode unavailable = request("GET", "/auth/face/capabilities", null, null).path("data");
+        assertFalse(unavailable.path("livenessAvailable").asBoolean()); assertFalse(unavailable.path("loginAllowed").asBoolean());
+        assertTrue(unavailable.path("livenessRequired").asBoolean()); assertEquals("RGB_PASSIVE", unavailable.path("livenessMethod").asText());
+        healthStatus.set(200); Thread.sleep(1100);
+        assertTrue(request("GET", "/auth/face/capabilities", null, null).path("data").path("livenessAvailable").asBoolean());
+        props.setLivenessApiKey(""); assertEquals(scope, props.serviceScope());
+        assertFalse(request("GET", "/auth/face/capabilities", null, null).path("data").path("loginAllowed").asBoolean());
+        assertEquals(200, enroll(aliceToken, aliceImage).path("code").asInt());
+        assertTrue(preview(aliceImage).path("data").path("ready").asBoolean());
+        assertEquals(0, livenessCalls.get());
+    }
+
+    @Test void slowHealthProbeDoesNotQueueConcurrentRequestsAndFailureIsBrieflyCached() throws Exception {
+        healthDelayMillis.set(1500); healthStatus.set(503);
+        var pad = new FaceLivenessClient(props, json);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var first = executor.submit(pad::available);
+            assertTrue(healthStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            assertTimeoutPreemptively(java.time.Duration.ofMillis(500), () -> assertFalse(pad.available()));
+            assertFalse(first.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTimeoutPreemptively(java.time.Duration.ofMillis(500), () -> assertFalse(pad.available()));
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test void wrongHealthModelAndWrongKeyDoNotAdvertiseOrAllowFaceLogin() throws Exception {
+        healthVersion.set("unknown-model");
+        assertFalse(request("GET", "/auth/face/capabilities", null, null).path("data").path("loginAllowed").asBoolean());
+        assertEquals(503, login("fiction_alice", aliceImage).path("code").asInt());
+        props.setLivenessApiKey("wrong-key-but-valid-length-32-characters");
+        assertFalse(request("GET", "/auth/face/capabilities", null, null).path("data").path("livenessAvailable").asBoolean());
+        assertNull(lastVerifyPath.get());
+    }
+
+    @Test void poorLoginCaptureIsRejectedBeforePadEvenAfterSuccessfulPreview() throws Exception {
+        enroll(aliceToken, aliceImage); assertTrue(preview(aliceImage).path("data").path("ready").asBoolean());
+        faceCount.set(2); assertEquals(422, login("fiction_alice", aliceImage).path("code").asInt());
+        assertEquals(0, livenessCalls.get()); assertNull(lastVerifyPath.get());
+    }
 
     @BeforeEach @SuppressWarnings("unchecked")
     void setup() throws Exception {
@@ -76,10 +207,14 @@ class FaceAuthIntegrationTest {
             String expectedKey = path.contains("/detection/") ? "test-detection-secret" : "test-recognition-secret";
             if (!expectedKey.equals(exchange.getRequestHeaders().getFirst("x-api-key"))) {
                 code = 401; response = Map.of("message", "test secret must never reach browser");
+            } else if (path.equals("/api/v1/recognition/subjects") && "GET".equals(exchange.getRequestMethod())) {
+                probeCalls.incrementAndGet(); code = probeStatus.get(); response = Map.of("subjects", List.of());
             } else if (path.endsWith("/detect")) {
+                loginStages.add("detect");
                 code = detectStatus.get();
                 response = code == 200 ? Map.of("result", faces(null)) : Map.of("message", "secret upstream image/key diagnostic");
             } else if (path.endsWith("/verify")) {
+                loginStages.add("verify");
                 lastVerifyPath.set(path);
                 String id = path.substring("/api/v1/recognition/faces/".length(), path.length() - "/verify".length());
                 Example known = examples.get(id);
@@ -113,11 +248,33 @@ class FaceAuthIntegrationTest {
             exchange.sendResponseHeaders(code, output.length);
             exchange.getResponseBody().write(output); exchange.close();
         });
+        livenessResponse.set(json.valueToTree(Map.of("modelVersion", "sfaf-b6d5f04ad787-v1", "label", "live", "liveScore", 0.97, "modelScores", List.of(0.96, 0.98))));
+        remote.createContext("/health", exchange -> {
+            healthStarted.countDown();
+            try { Thread.sleep(healthDelayMillis.get()); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            byte[] output = json.writeValueAsBytes(Map.of("ready", true, "modelVersion", healthVersion.get()));
+            int code = "test-liveness-secret-at-least-32-characters".equals(exchange.getRequestHeaders().getFirst("X-API-Key")) ? healthStatus.get() : 401;
+            exchange.sendResponseHeaders(code, output.length);
+            exchange.getResponseBody().write(output); exchange.close();
+        });
+        remote.createContext("/check", exchange -> {
+            loginStages.add("liveness"); livenessCalls.incrementAndGet();
+            livenessUpgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
+            livenessHttp2Settings.set(exchange.getRequestHeaders().getFirst("HTTP2-Settings"));
+            livenessRequest.set(json.readTree(exchange.getRequestBody().readAllBytes()));
+            try { Thread.sleep(livenessDelayMillis.get()); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            int code = "test-liveness-secret-at-least-32-characters".equals(exchange.getRequestHeaders().getFirst("X-API-Key")) ? livenessStatus.get() : 401;
+            byte[] output = json.writeValueAsBytes(livenessResponse.get());
+            exchange.sendResponseHeaders(code, output.length);
+            try { exchange.getResponseBody().write(output); } finally { exchange.close(); }
+        });
         remote.start(); props.setBaseUrl("http://127.0.0.1:" + remote.getAddress().getPort());
+        props.setLivenessUrl(props.getBaseUrl()); props.setLivenessApiKey("test-liveness-secret-at-least-32-characters");
         var ds = new JdbcDataSource(); ds.setURL("jdbc:h2:mem:face_" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE");
         jdbc = new JdbcTemplate(ds);
         try (var connection = ds.getConnection()) { ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/face-auth-v1.sql")); }
-        jdbc.execute("CREATE TABLE `user` (user_id BIGINT PRIMARY KEY)");
+        jdbc.execute("CREATE TABLE `user` (user_id BIGINT PRIMARY KEY, username VARCHAR(64), real_name VARCHAR(64), department VARCHAR(64), role_id BIGINT, status INT, password_hash VARCHAR(200))");
+        jdbc.execute("CREATE TABLE `role` (role_id BIGINT PRIMARY KEY, role_name VARCHAR(64), role_code VARCHAR(64), status INT)");
         store = new JdbcFaceStore(jdbc, new DataSourceTransactionManager(ds));
         var redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> values = mock(ValueOperations.class);
@@ -142,7 +299,7 @@ class FaceAuthIntegrationTest {
         AuthServiceImpl auth = new AuthServiceImpl(); ReflectionTestUtils.setField(auth, "userMapper", userMapper); ReflectionTestUtils.setField(auth, "roleMapper", roleMapper); ReflectionTestUtils.setField(auth, "redisUtil", redisUtil); ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
         client = new CompreFaceClient(props, json);
         var attempts = new FaceAttemptGuard(redis, props);
-        service = new FaceAuthService(props, store, client, new FaceImageQuality(props), attempts, userMapper);
+        service = new FaceAuthService(props, store, client, new FaceImageQuality(props), attempts, userMapper, new FaceLivenessClient(props, json));
         var guard = new FaceSessionGuard(jwt, redisUtil, userMapper, roleMapper);
         var faceController = new FaceAuthController(service, guard, attempts, store, auth, jwt);
         AuthController passwordController = new AuthController(); ReflectionTestUtils.setField(passwordController, "authService", auth); ReflectionTestUtils.setField(passwordController, "jwtUtil", jwt);
@@ -152,8 +309,8 @@ class FaceAuthIntegrationTest {
         aliceImage = generatedImage(41, false); bobImage = generatedImage(99, false);
     }
     @AfterEach void stop() { if (remote != null) remote.stop(0); if (jdbc != null) jdbc.execute("SHUTDOWN"); }
-    void addRole(long id, String code) { Role r = new Role(); r.setRoleId(id); r.setRoleCode(code); r.setRoleName(code); r.setStatus(1); rolesById.put(id, r); }
-    void addUser(long id, String username, long role) { User u = new User(); u.setUserId(id); u.setUsername(username); u.setRealName("Fictional tester"); u.setRoleId(role); u.setStatus(1); u.setPasswordHash(BCrypt.hashpw(PASSWORD)); usersById.put(id, u); jdbc.update("INSERT INTO `user` VALUES (?)", id); }
+    void addRole(long id, String code) { Role r = new Role(); r.setRoleId(id); r.setRoleCode(code); r.setRoleName(code); r.setStatus(1); rolesById.put(id, r); jdbc.update("INSERT INTO `role` VALUES (?,?,?,1)", id, code, code); }
+    void addUser(long id, String username, long role) { User u = new User(); u.setUserId(id); u.setUsername(username); u.setRealName("Fictional tester"); u.setDepartment("Workshop"); u.setRoleId(role); u.setStatus(1); u.setPasswordHash(BCrypt.hashpw(PASSWORD)); usersById.put(id, u); jdbc.update("INSERT INTO `user` VALUES (?,?,?,?,?,1,?)", id, username, u.getRealName(), u.getDepartment(), role, u.getPasswordHash()); }
     List<Map<String, Object>> faces(Double similarity) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (int i = 0; i < faceCount.get(); i++) {
@@ -301,7 +458,7 @@ class FaceAuthIntegrationTest {
         assertEquals(403, request("PUT", "/auth/face/me", aliceToken, Map.of("password", "wrong", "imageBase64", aliceImage, "consent", true, "consentVersion", FaceAuthService.CONSENT_VERSION)).path("code").asInt());
         assertTrue(examples.isEmpty());
         JsonNode capabilities = request("GET", "/auth/face/capabilities", null, null);
-        assertFalse(capabilities.toString().contains("test-recognition-secret")); assertFalse(capabilities.path("data").path("livenessAvailable").asBoolean());
+        assertFalse(capabilities.toString().contains("test-recognition-secret")); assertTrue(capabilities.path("data").path("livenessAvailable").asBoolean());
     }
     @Test void updateSwitchesTemplateAndDeleteRevokesBothRemoteAndLocal() throws Exception {
         enroll(aliceToken, aliceImage); String previous = store.find(1).imageId();
@@ -314,6 +471,42 @@ class FaceAuthIntegrationTest {
         assertTrue(examples.isEmpty()); assertEquals("NONE", store.find(1).state());
         assertEquals(401, login("fiction_alice", bobImage).path("code").asInt());
         assertFalse(passwordLogin("fiction_alice").isBlank());
+    }
+    @Test void disabledServiceStillAllowsSelfManagementAndDeferredDeletion() throws Exception {
+        enroll(aliceToken, aliceImage);
+        props.setEnabled(false);
+        JsonNode status = request("GET", "/auth/face/me", aliceToken, null);
+        assertEquals(200, status.path("code").asInt());
+        assertTrue(status.path("data").path("enrolled").asBoolean());
+        JsonNode deleted = request("DELETE", "/auth/face/me", aliceToken, Map.of("password", PASSWORD));
+        assertEquals(200, deleted.path("code").asInt());
+        assertEquals("NONE", deleted.path("data").path("state").asText());
+        assertEquals(2, deleted.path("data").path("bindingRevision").asInt());
+        assertEquals(1, deleted.path("data").path("pendingCleanup").asInt());
+        assertNull(store.find(1).consentAt());
+        assertNull(store.find(1).consentVersion());
+        assertNull(store.find(1).imageId());
+        props.setEnabled(true);
+        assertEquals(401, login("fiction_alice", aliceImage).path("code").asInt());
+        service.recoverAndCleanup();
+        assertTrue(examples.isEmpty());
+    }
+    @Test void missingConfigurationStillAllowsAdminManagementWithoutWeakeningPermissions() throws Exception {
+        enroll(bobToken, bobImage);
+        props.setRecognitionApiKey("");
+        props.setDetectionApiKey("");
+        assertEquals(403, request("GET", "/auth/face/users/2", aliceToken, null).path("code").asInt());
+        assertEquals(403, request("DELETE", "/auth/face/users/2", aliceToken, Map.of("password", PASSWORD)).path("code").asInt());
+        assertEquals(403, request("DELETE", "/auth/face/users/2", adminToken, Map.of("password", "wrong")).path("code").asInt());
+        assertEquals("ACTIVE", store.find(2).state());
+        JsonNode status = request("GET", "/auth/face/users/2", adminToken, null);
+        assertEquals(200, status.path("code").asInt());
+        assertTrue(status.path("data").path("enrolled").asBoolean());
+        JsonNode deleted = request("DELETE", "/auth/face/users/2", adminToken, Map.of("password", PASSWORD));
+        assertEquals(200, deleted.path("code").asInt());
+        assertEquals(1, deleted.path("data").path("pendingCleanup").asInt());
+        assertFalse(request("GET", "/auth/face/users/2", adminToken, null).path("data").path("enrolled").asBoolean());
+        assertEquals(1, examples.size());
     }
     @Test void deletionFailureIsDurableAndNeverAllowsLogin() throws Exception {
         enroll(aliceToken, aliceImage); deleteStatus.set(503);

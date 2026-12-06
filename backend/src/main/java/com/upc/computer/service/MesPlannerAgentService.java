@@ -812,7 +812,10 @@ public class MesPlannerAgentService {
         Long productMaterialId = item != null ? item.getMaterialId() : null;
         Material product = productMaterialId != null ? materialById.get(productMaterialId) : null;
 
-        int finishedAvailable = sumAvailableQty(productMaterialId);
+        var finishedRecords = inventoryMapper.inventoryList().stream()
+                .filter(inv -> productMaterialId != null && productMaterialId.equals(inv.getMaterialId())).toList();
+        int finishedAvailable = finishedRecords.stream().map(inv -> Objects.requireNonNullElse(inv.getQuantityAvailable(), BigDecimal.ZERO))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).intValue();
         int shipFromStock = Math.min(orderQuantity, finishedAvailable);
         int needToProduce = Math.max(0, orderQuantity - shipFromStock);
 
@@ -905,6 +908,15 @@ public class MesPlannerAgentService {
         Map<String, Object> check = new LinkedHashMap<>();
         check.put("orderQuantity", orderQuantity);
         check.put("finishedGoodsStock", finishedAvailable);
+        check.put("finishedGoodsOnHand", finishedRecords.stream().anyMatch(i -> i.getQuantityOnHand()==null)?null:
+                finishedRecords.stream().map(Inventory::getQuantityOnHand).reduce(BigDecimal.ZERO,BigDecimal::add));
+        check.put("finishedGoodsReserved", finishedRecords.stream().anyMatch(i -> i.getQuantityReserved()==null)?null:
+                finishedRecords.stream().map(Inventory::getQuantityReserved).reduce(BigDecimal.ZERO,BigDecimal::add));
+        check.put("finishedGoodsRecords", finishedRecords.stream().map(inv -> {
+            var row=new LinkedHashMap<String,Object>();row.put("inventoryId",inv.getInventoryId());row.put("materialId",inv.getMaterialId());
+            row.put("warehouse",inv.getWarehouseName());row.put("batchNo",inv.getBatchNo());row.put("onHand",inv.getQuantityOnHand());
+            row.put("reserved",inv.getQuantityReserved());row.put("available",inv.getQuantityAvailable());row.put("updatedAt",inv.getUpdatedAt());return row;
+        }).toList());
         check.put("shipFromStock", shipFromStock);
         check.put("needToProduce", needToProduce);
         check.put("recommendedPlanQty", recommendedPlanQty);
@@ -1216,6 +1228,10 @@ public class MesPlannerAgentService {
     }
 
     public Map<String, Object> buildWorkshops3dSnapshot() {
+        return buildWorkshops3dSnapshot(mesRuntimeStore.load());
+    }
+
+    private Map<String, Object> buildWorkshops3dSnapshot(MesRuntimeState runtime) {
         List<Equipment> allEquipment = equipmentMapper.equipmentList();
         List<DispatchTask> dispatches = dispatchTaskMapper.dispatchList();
         Map<Long, WorkOrder> woById = workOrderMapper.workOrderList().stream()
@@ -1224,7 +1240,6 @@ public class MesPlannerAgentService {
                 .collect(Collectors.toMap(ProcessStep::getStepId, s -> s, (a, b) -> a));
         Map<Long, Equipment> equipmentById = allEquipment.stream()
                 .collect(Collectors.toMap(Equipment::getEquipmentId, e -> e, (a, b) -> a));
-        MesRuntimeState runtime = mesRuntimeStore.load();
         List<Map<String, Object>> workshops = new ArrayList<>();
 
         for (ProductionWorkshopCatalog.WorkshopDef ws : workshops()) {
@@ -1291,7 +1306,15 @@ public class MesPlannerAgentService {
      * 生产主管大屏总览：与智能排产共用车间/设备/产能模型，按产线聚合设备状态。
      */
     public Map<String, Object> buildProductionOverview() {
-        Map<String, Object> workshops3d = buildWorkshops3dSnapshot();
+        return buildProductionOverview(buildWorkshops3dSnapshot());
+    }
+
+    /** Read-only dashboard variant; neither seeds metrics nor persists legacy runtime repairs. */
+    public Map<String, Object> buildReadOnlyProductionOverview() {
+        return buildProductionOverview(buildWorkshops3dSnapshot(mesRuntimeStore.loadReadOnly()));
+    }
+
+    private Map<String, Object> buildProductionOverview(Map<String, Object> workshops3d) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> workshops = new ArrayList<>((List<Map<String, Object>>) workshops3d.get("items"));
 

@@ -3,7 +3,7 @@ import copy, json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('docs/ui-verification/stream-refinement/order-fixture')
+out = (Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/stream-refinement/order-fixture')
 out.mkdir(parents=True, exist_ok=True)
 draft = {'id': 'ui-fixture-only', 'version': 1, 'status': 'COLLECTING',
  'fields': {'quantity': 100}, 'missing': [], 'customerIdentityLocked': False,

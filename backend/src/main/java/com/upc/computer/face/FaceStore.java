@@ -2,6 +2,7 @@ package com.upc.computer.face;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 public interface FaceStore {
     record Binding(long userId, String subjectId, String imageId, String pendingSubject,
@@ -18,4 +19,8 @@ public interface FaceStore {
     void cleanupFailed(long id);
     void recover();
     void audit(Long actorId, Long targetId, String event, String result);
+    Map<String, Object> managementStatus(long userId, String serviceScope);
+    Map<String, Object> directory(int page, int pageSize, String name, String username, String keyword, String department, String state, String sort, String serviceScope);
+    Map<String, Object> auditHistory(long targetId, int page, int pageSize);
+    boolean activeAccount(long userId);
 }

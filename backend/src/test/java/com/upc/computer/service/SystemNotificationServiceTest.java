@@ -16,6 +16,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class SystemNotificationServiceTest {
+    @Test void trainingDeliveryKeepsAssistantPriorityAndBusinessType(){
+        var events=org.mockito.Mockito.mock(com.upc.computer.training.events.TrainingEvents.class);org.springframework.test.util.ReflectionTestUtils.setField(service,"trainingEvents",events);service.sendGlobalAnalysisAction(Map.of("priority","P1","department","订单管理部","action","立即审核"),1L,"admin");var detail=ArgumentCaptor.forClass(Map.class);org.mockito.Mockito.verify(events).notice(org.mockito.ArgumentMatchers.eq("system.notification"),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("ORDER"),org.mockito.ArgumentMatchers.eq(""),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.eq("/order/audit"),org.mockito.ArgumentMatchers.eq("system"),detail.capture());assertEquals("HIGH",detail.getValue().get("level"));assertEquals("AI_GLOBAL_ACTION",detail.getValue().get("businessType"));
+    }
 
     @Mock private SystemNotificationMapper mapper;
     private SystemNotificationService service;

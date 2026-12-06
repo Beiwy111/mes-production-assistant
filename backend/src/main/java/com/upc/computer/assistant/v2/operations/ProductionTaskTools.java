@@ -1,6 +1,6 @@
 package com.upc.computer.assistant.v2.operations;
 
-import com.upc.computer.ai.action.AgentActionCatalog;
+import com.upc.computer.assistant.v2.action.AgentActionCatalog;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.mapper.*;
@@ -12,6 +12,7 @@ import java.util.*;
 /** Explicit read-only adapters over existing MES services. Never accepts SQL or arbitrary endpoints. */
 @Component
 public class ProductionTaskTools {
+    @org.springframework.beans.factory.annotation.Autowired private WarehouseInboundChoice inbound;
     private final AgentActionCatalog catalog;
     private final CustomerOrderMapper orders;
     private final ProductionPlanMapper plans;
@@ -22,7 +23,7 @@ public class ProductionTaskTools {
             EquipmentMapper equipment,MesPlannerSchedulingService scheduling,MesDispatchRecommendService dispatching){
         this.catalog=catalog;this.orders=orders;this.plans=plans;this.equipment=equipment;this.scheduling=scheduling;this.dispatching=dispatching;
     }
-    static final Map<String,String> LABELS=Map.of("orders","读取可计划订单","plans","读取生产计划",
+    static final Map<String,String> LABELS=Map.of("inboundContext","读取待入库成品与成品仓库位占用","orders","读取可计划订单","plans","读取生产计划",
         "orderContext","核对订单、库存、BOM 与工艺路线","planContext","核对计划、工单与派工条件","resources","核对在岗人员与设备状态","orderStaffing","按订单初排工序人员与设备");
     public List<Map<String,Object>> catalog(LoginResponse session){
         List<Map<String,Object>> result=new ArrayList<>();
@@ -44,7 +45,7 @@ public class ProductionTaskTools {
         fieldProperties.put("excludedOperators",Map.of("type","string","description","JSON 数组字符串，禁止分配的真实账号，如 [\"li_operator\"]；空数组清除排除条件"));
         fieldProperties.put("staffingPolicy",Map.of("type","string","enum",List.of("IDLE_FIRST","IDLE_ONLY"),"description","默认 IDLE_FIRST：空闲优先，允许追加待接收队列。IDLE_ONLY：严格禁止安排任何有在手任务的人，仅在用户明确不允许排队时选择。"));
         fieldProperties.put("orderIds",Map.of("type","string","description","明确选择的一个或多个订单编号 JSON 数组字符串，例如 [\"CO123\",\"CO124\"]；整体核算共享库存和交期，与 orderId 二选一"));
-        fieldProperties.put("fulfillment",Map.of("type","string","enum",List.of("STOCK_FIRST","NEW_PRODUCTION"),"description","库存优先只生产缺口；只有用户明确全量新生产时选择 NEW_PRODUCTION"));
+        fieldProperties.put("fulfillment",Map.of("type","string","enum",List.of("STOCK_FIRST","STOCK_ONLY","NEW_PRODUCTION","MIXED"),"description","STOCK_FIRST 库存优先待用户选择；STOCK_ONLY 用户明确全部用库存（只记录选择，不执行发运）；NEW_PRODUCTION 全量新生产；MIXED 用户指定部分库存与部分生产，plannedQty 是新生产量、stockQty 是使用库存量，不能混淆"));
         fieldProperties.put("schedulingMode",Map.of("type","string","enum",List.of("DELIVERY","BALANCE","COST")));
         if(!actions.isEmpty())result.add(Map.of("tool","preview","description","仅准备一个操作方案；写入必须另行人工确认。缺少订单时可以 fields={} 返回选择表单，不要给每个候选分别准备方案。",
             "parameters",Map.of("type","object","properties",Map.of("actionCode",Map.of("type","string","enum",actions.stream().map(a->a.get("actionCode")).toList()),
@@ -57,6 +58,7 @@ public class ProductionTaskTools {
         String code=Set.of("orders","orderContext","orderStaffing").contains(tool)?"saveProductionPlan": "confirmSmartDispatch";
         if(Set.of("plans","planContext").contains(tool) && "PLANNER".equals(session.getRoleCode()))code="publishPlan";
         if(tool.equals("resources") && "PLANNER".equals(session.getRoleCode()))code="saveProductionPlan";
+        if(tool.equals("inboundContext"))code="confirmInbound";
         catalog.requireAllowed(code,session.getRoleCode());
     }
     @Transactional(readOnly=true,timeout=15)
@@ -65,6 +67,7 @@ public class ProductionTaskTools {
         Set<String> keys=tool.equals("orderStaffing")?Set.of("orderId","plannedQty"):tool.equals("orderContext")?Set.of("orderId"):tool.equals("planContext")?Set.of("planId"):Set.of();
         if(!args.keySet().equals(keys))throw new BusinessException(400,"查询工具参数不正确");
         return switch(tool){
+            case "inboundContext" -> inbound.context(session);
             case "orders" -> orders.customerOrderList().stream().filter(o->Set.of("APPROVED","PLAN_PENDING").contains(Objects.toString(o.getAuditStatus(),"")))
                 .map(o->Map.of("orderId",o.getOrderNo(),"customer",Objects.toString(o.getCustomerName(),""),"deliveryDate",Objects.toString(o.getRequiredDeliveryDate(),""),"status",o.getAuditStatus())).toList();
             case "plans" -> plans.planList().stream().map(p->Map.of("planId",p.getPlanNo(),"name",Objects.toString(p.getPlanName(),""),"status",Objects.toString(p.getPlanStatus(),""))).toList();

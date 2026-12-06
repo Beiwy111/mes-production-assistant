@@ -7,6 +7,9 @@ import javax.imageio.ImageIO;
 
 /** Short-lived originals and inference receipts, isolated by account and conversation. */
 final class ChatImageMemory {
+    private final SharedChatPhotos shared;
+    ChatImageMemory(){this(System.getenv("MES_SHARED_IMAGE_DIR")==null?null:java.nio.file.Path.of(System.getenv("MES_SHARED_IMAGE_DIR")));}
+    ChatImageMemory(java.nio.file.Path directory){shared=directory==null?null:new SharedChatPhotos(directory);}
     record Photo(long owner,String session,byte[] bytes,String format,String workRun,Integer count,
                  List<String> locations,byte[] frame,long expires) {
         int size(){return bytes.length+frame.length;}
@@ -15,6 +18,7 @@ final class ChatImageMemory {
     private int retainedBytes;
 
     synchronized String save(long owner,String session,byte[] bytes,String format,String workRun,Map<String,Object> yolo){
+        if(shared!=null){var annotated=frame(yolo);Integer count=yolo!=null&&yolo.get("count") instanceof Number n?n.intValue():null;return shared.save(new Photo(owner,session,bytes,format,workRun,count,locations(yolo,annotated),annotated,System.currentTimeMillis()+3600_000));}
         long now=System.currentTimeMillis();
         var entries=photos.values().iterator();
         while(entries.hasNext()){
@@ -34,6 +38,7 @@ final class ChatImageMemory {
     }
 
     synchronized Photo read(long owner,String session,String ref){
+        if(shared!=null)return shared.read(owner,session,ref);
         Photo p=photos.get(ref);
         if(p==null||p.owner()!=owner||!p.session().equals(session)||p.expires()<=System.currentTimeMillis())
             throw new BusinessException(404,"当前会话的图片已过期或不可用，请重新上传。");

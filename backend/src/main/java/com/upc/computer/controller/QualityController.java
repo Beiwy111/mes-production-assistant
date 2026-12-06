@@ -218,20 +218,17 @@ public class QualityController {
 
     @RequestMapping("/inspection/insert")
     public Result<Void> insertInspection(@RequestBody QualityInspection inspection) {
-        qualityService.insertInspection(inspection);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     @RequestMapping("/inspection/update")
     public Result<Void> updateInspection(@RequestBody QualityInspection inspection) {
-        qualityService.updateInspection(inspection);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     @RequestMapping("/inspection/delete")
     public Result<Void> deleteInspection(Long inspectionId) {
-        qualityService.deleteInspection(inspectionId);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     @RequestMapping("/nonconforming/list")
@@ -246,20 +243,17 @@ public class QualityController {
 
     @RequestMapping("/nonconforming/insert")
     public Result<Void> insertNonconforming(@RequestBody NonconformingProduct nonconforming) {
-        qualityService.insertNonconforming(nonconforming);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     @RequestMapping("/nonconforming/update")
     public Result<Void> updateNonconforming(@RequestBody NonconformingProduct nonconforming) {
-        qualityService.updateNonconforming(nonconforming);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     @RequestMapping("/nonconforming/delete")
     public Result<Void> deleteNonconforming(Long nonconformingId) {
-        qualityService.deleteNonconforming(nonconformingId);
-        return Result.success();
+        throw com.upc.computer.service.LegacyCoreWrite.rejected();
     }
 
     // ── 工具 ──────────────────────────────────────────────────

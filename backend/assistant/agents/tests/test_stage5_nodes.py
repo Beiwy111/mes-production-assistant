@@ -15,6 +15,110 @@ def load_nodes():
     return module
 
 RUN = '12345678-1234-4234-9234-123456789abc'
+TASK = '87654321-4321-4321-8321-abcdef987654'
+
+
+def test_upload_sources_and_unreviewed_graph_reach_answer_context():
+    nodes = load_nodes()
+    hit = dict(evidence_ref='upload:doc:chunk:hash', title='private.txt', text='Pump A uses Valve B.',
+               authority_type='PRIVATE_UPLOAD', scope='USER_UPLOADS', location='section:2')
+    path = dict(claim_id='upload-claim', subject_name='Pump A', object_name='Valve B', relation='uses',
+                quote=hit['text'], evidence_refs=[hit['evidence_ref']], review_status='UNREVIEWED',
+                authority_type='PRIVATE_UPLOAD', scope='USER_UPLOADS')
+    data = {'knowledgeEvidence':[dict(status='MATCHES', graph_status='MATCHES', hits=[hit], graph_paths=[path])]}
+    context = {}
+    nodes.add_verified_sources(context, data)
+    assert context['sources'][0]['location'] == 'section:2'
+    assert context['reference_graph_relations'][0]['review_status'] == 'UNREVIEWED'
+    assert context['reference_graph_relations'][0]['citations'] == ['S1']
+    path['quote'] = 'unsupported'
+    nodes.add_verified_sources(context, data)
+    assert not context['reference_graph_relations']
+
+
+def test_optional_task_reference_is_validated_and_forwarded_in_post_bodies():
+    nodes = load_nodes()
+    assert nodes.validate_input(RUN, '查质检', '') == {
+        'run_ref': RUN, 'goal': '查质检', 'task_ref': '', 'task_payload': '{}'}
+    result = nodes.validate_input(RUN, '查质检', TASK)
+    assert result['task_ref'] == TASK
+    assert json.loads(result['task_payload']) == {'taskRef': TASK}
+    assert json.loads(nodes.completion_body('复核结果', TASK)['payload']) == {
+        'summary': '复核结果', 'taskRef': TASK}
+    for forged in (TASK + '?role=EQUIPMENT', '../' + TASK, {'taskRef': TASK}):
+        with pytest.raises(ValueError):
+            nodes.validate_input(RUN, '查质检', forged)
+        with pytest.raises(ValueError):
+            nodes.completion_body('复核结果', forged)
+
+
+def test_quality_review_preserves_the_authorized_task_and_assistance_evidence():
+    nodes = load_nodes()
+    packet = {'runRef': RUN, 'sourceMode': 'LOCAL_READONLY_PREVIEW', 'agentId': 'QUALITY',
+              'taskId': 'q', 'taskRef': TASK, 'stage': 'QUALITY_REVIEW', 'queryMode': 'NATURAL',
+              'initialAnalysis': {'summary': '已查检验'}, 'collaborationEvidence': [{'queryRef': 'eq'}],
+              'evidence': [{'kind': 'INSPECTION_TRACE', 'queryRef': 'quality', 'data': {}},
+                           {'kind': 'EQUIPMENT_ASSIST', 'queryRef': 'eq', 'data': {'alarms': []}}]}
+    result = json.loads(nodes.task_context(json.dumps(packet), 200, RUN, 'QUALITY', TASK)['context'])
+    assert result['taskRef'] == TASK
+    assert result['stage'] == 'QUALITY_REVIEW'
+    assert result['initialAnalysis'] == {'summary': '已查检验'}
+    assert result['collaborationEvidence'] == [{'queryRef': 'eq'}]
+    assert [(row['kind'], row['queryRef']) for row in result['evidence']] == [
+        ('INSPECTION_TRACE', 'quality'), ('EQUIPMENT_ASSIST', 'eq')]
+    with pytest.raises(ValueError, match='reference'):
+        nodes.task_context(json.dumps(packet), 200, RUN, 'QUALITY', RUN)
+    with pytest.raises(ValueError):
+        nodes.task_context(json.dumps(packet), 200, RUN, 'QUALITY')
+
+
+def test_receipt_requires_the_requested_task_and_keeps_role_only_calls_compatible():
+    nodes = load_nodes()
+    receipt = {'runRef': RUN, 'sourceMode': 'LOCAL_READONLY_PREVIEW', 'agentId': 'EQUIPMENT',
+               'taskId': 'e', 'resultRef': 'receipt', 'evidence': []}
+    assert json.loads(nodes.receipt_output(json.dumps(receipt), 200, RUN, 'EQUIPMENT')['result'])['resultRef'] == 'receipt'
+    with pytest.raises(ValueError):
+        nodes.receipt_output(json.dumps(receipt), 200, RUN, 'EQUIPMENT', TASK)
+    receipt.update(taskRef=TASK, stage='EQUIPMENT_ASSIST')
+    assert json.loads(nodes.receipt_output(json.dumps(receipt), 200, RUN, 'EQUIPMENT', TASK)['result'])['taskRef'] == TASK
+    with pytest.raises(ValueError):
+        nodes.receipt_output(json.dumps(receipt), 200, RUN, 'EQUIPMENT', RUN)
+    receipt.update(stage='INITIAL')
+    assert json.loads(nodes.receipt_output(json.dumps(receipt), 200, RUN, 'EQUIPMENT')['result'])['taskRef'] == TASK
+
+
+@pytest.mark.parametrize('state,terminal,expected', [('RUNNING', False, 'pending'),
+                                                       ('SKIPPED', True, 'terminal')])
+def test_followup_router_uses_only_the_authenticated_runtime_terminal_flag(state, terminal, expected):
+    nodes = load_nodes()
+    status = {'runRef': RUN, 'sourceMode': 'LOCAL_READONLY_PREVIEW', 'state': state, 'terminal': terminal}
+    assert nodes.followup_status(json.dumps(status), 200, RUN) == {'progress': expected}
+    with pytest.raises(ValueError):
+        nodes.followup_status(json.dumps(status), 200, TASK)
+    status['terminal'] = 'false'
+    with pytest.raises(ValueError):
+        nodes.followup_status(json.dumps(status), 200, RUN)
+
+
+def test_inspection_writer_uses_review_findings_only_with_revalidated_business_references():
+    nodes = load_nodes()
+    data = {'runRef': RUN, 'sourceMode': 'LOCAL_READONLY_PREVIEW', 'verdict': 'EVIDENCE_READY',
+            'intents': ['INSPECTION_TRACE'], 'queryRefs': ['inspection', 'equipment'],
+            'qualityCollaboration': {'state': 'COMPLETED', 'terminal': True},
+            'facts': {'inspection_trace': {'status': 'FOUND', 'inspection': [{'inspection_no': 'QI-1'}],
+                                           'items': [{'result': 'FAILED'}]}},
+            'analyses': [{'agentId': 'QUALITY', 'status': 'VALIDATED_REFERENCES',
+                          'findings': [{'text': '核对到已关联设备的报警', 'evidenceRefs': ['equipment']},
+                                       {'text': '无法追查的记录', 'evidenceRefs': ['unavailable']}]}]}
+    def context():
+        return json.loads(nodes.compact_response_context(json.dumps(data), 200, RUN)['context'])
+    review = context()
+    assert review['quality_collaboration']['state'] == 'COMPLETED'
+    assert review['reviewed_findings'] == [{'text': '核对到已关联设备的报警', 'evidenceRefs': ['equipment']}]
+    data['qualityCollaboration']['state'] = 'TIMED_OUT'
+    partial = context()
+    assert partial['quality_collaboration']['state'] == 'TIMED_OUT'
+    assert not partial.get('reviewed_findings')
 
 
 def test_knowledge_sources_use_stable_unique_reference_numbering():

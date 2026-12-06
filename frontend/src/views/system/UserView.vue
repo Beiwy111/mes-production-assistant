@@ -77,10 +77,10 @@
               </template>
             </el-table-column>
             <el-table-column prop="createdAt" label="创建时间" min-width="160" show-overflow-tooltip />
-            <el-table-column label="操作" width="210" align="center" fixed="right">
+            <el-table-column label="操作" width="240" align="center" fixed="right">
               <template #default="{ row }">
                 <div class="user-view__row-actions">
-                  <el-button v-if="userStore.roleKey === 'admin'" link type="primary" @click="openFace(row)">人脸</el-button>
+                  <el-button v-if="userStore.roleKey === 'admin'" link type="primary" @click="openFace(row)">人脸管理</el-button>
                   <el-button link type="primary" :icon="Edit" @click="openDialog(row)">修改</el-button>
                   <el-button link type="danger" :icon="Delete" @click="removeOne(row)">删除</el-button>
                 </div>

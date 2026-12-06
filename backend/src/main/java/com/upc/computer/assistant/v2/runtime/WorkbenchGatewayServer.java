@@ -60,12 +60,16 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
         this(services,orders,clock,deadline,port,contextStore,RunAuditStore.disabled());
     }
     public WorkbenchGatewayServer(Services services,Set<String> orders,Clock clock,Duration deadline,int port,ConversationScopeStore contextStore,RunAuditStore audit)throws IOException {
+        this(services,orders,clock,deadline,port,contextStore,audit,"127.0.0.1");
+    }
+    public WorkbenchGatewayServer(Services services,Set<String> orders,Clock clock,Duration deadline,int port,ConversationScopeStore contextStore,RunAuditStore audit,String bindAddress)throws IOException {
         this.audit=Objects.requireNonNull(audit);
         this.contextStore=Objects.requireNonNull(contextStore);
         this.services=Objects.requireNonNull(services);this.orders=Set.copyOf(orders);this.clock=clock;this.deadline=deadline;
         if(orders.isEmpty()||orders.stream().anyMatch(o->!o.matches("[1-9][0-9]{0,18}")))throw new IllegalArgumentException("Explicit order allowlist required");
         if(deadline.isNegative()||deadline.isZero()||deadline.compareTo(Duration.ofMinutes(8))>0)throw new IllegalArgumentException("Invalid run deadline");
-        server=HttpServer.create(new InetSocketAddress("127.0.0.1",port),16);server.setExecutor(requests);server.createContext("/",this::handle);
+        if(!Set.of("127.0.0.1","0.0.0.0").contains(bindAddress))throw new IllegalArgumentException("Invalid service bind address");
+        server=HttpServer.create(new InetSocketAddress(bindAddress,port),16);server.setExecutor(requests);server.createContext("/",this::handle);
     }
     public void start(){server.start();}
     public int port(){return server.getAddress().getPort();}
@@ -318,7 +322,13 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
                 String agent=task.path("agentId").asText(),status=task.path("status").asText();
                 if(!WORKFLOW_ROLES.contains(agent)||!WORKFLOW_STATUSES.contains(status))throw new Failure(502,"RUNTIME_INVALID_OBSERVATION");
                 JsonNode previous=run.agents.get(agent);
-                if(status.equals("RUNNING")&&(!run.status.equals("RUNNING")||(previous!=null&&!"RUNNING".equals(previous.path("status").asText()))))return;
+                boolean sameTask=previous!=null&&Objects.equals(previous.path("taskId"),task.path("taskId"));
+                String latestTaskStart="";
+                if(previous!=null&&!sameTask&&nextWorkflow!=null)for(JsonNode item:nextWorkflow.path("events"))
+                    if(agent.equals(item.path("agentId").asText())&&"AGENT_STARTED".equals(item.path("kind").asText()))latestTaskStart=item.path("taskId").asText();
+                boolean newTaskStarted=!latestTaskStart.isEmpty()&&latestTaskStart.equals(task.path("taskId").asText());
+                if(status.equals("RUNNING")&&(!run.status.equals("RUNNING")||(previous!=null&&
+                    (sameTask?!"RUNNING".equals(previous.path("status").asText()):!newTaskStarted))))return;
                 ObjectNode event=json.createObjectNode();event.put("type","agent");
                 for(String field:List.of("agentId","status","summary","evidence","steps","startedAt","completedAt"))if(task.has(field))event.set(field,task.get(field));
                 if(task.path("taskId").asText().matches("[a-f0-9-]{36}"))event.set("taskId",task.get("taskId"));
@@ -344,7 +354,7 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
     }
     private static final Set<String> WORKFLOW_ROLES=Set.of("ORDER","SUPPLY","PRODUCTION","QUALITY","EQUIPMENT","AFTERSALES");
     private static final Set<String> WORKFLOW_KINDS=Set.of("PLAN_CONFIRMED","AGENT_STARTED","STEP_STARTED","STEP_COMPLETED",
-        "HANDOFF","AGENT_COMPLETED","SUMMARIZING","CANCELLED");
+        "HANDOFF","AGENT_COMPLETED","SUMMARIZING","CANCELLED","RETRIEVAL_STAGE","COLLABORATION_REQUESTED");
     private static final Set<String> WORKFLOW_STATUSES=Set.of("RUNNING","COMPLETED","FAILED","CANCELLED");
 
     private ObjectNode projectWorkflow(Run run,JsonNode source) {
@@ -402,7 +412,7 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
         requireWorkflow(supervisor?"SUP".equals(agent):WORKFLOW_ROLES.contains(agent));
         ObjectNode item=json.createObjectNode().put("seq",seq).put("kind",kind).put("agentId",agent)
             .put("status",workflowChoice(source,"status",WORKFLOW_STATUSES))
-            .put("label",workflowText(source,"label",80)).put("detail",workflowText(source,"detail",200))
+            .put("label",workflowText(source,"label",80)).put("detail",kind.equals("COLLABORATION_REQUESTED")?collaborationDetail(source):workflowText(source,"detail",200))
             .put("at",workflowTime(source,"at"));
         for(String key:List.of("eventId","runRef","toolCallId"))if(source.has(key)) {
             String value=workflowText(source,key,36);
@@ -419,7 +429,38 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
             requireWorkflow(to.equals(agent)&&!from.equals(to));
             item.put("fromAgent",from).put("toAgent",to);
         }
+        if(kind.equals("RETRIEVAL_STAGE"))item.set("retrieval",retrievalReceipt(source.path("retrieval")));
         return item;
+    }
+    private ObjectNode retrievalReceipt(JsonNode source) {
+        requireWorkflow(source.isObject()&&source.path("receiptOnly").isBoolean());
+        var safe=json.createObjectNode().put("stage",workflowChoice(source,"stage",KnowledgeRetrievalTrace.STAGES))
+            .put("status",workflowChoice(source,"status",Set.of("RUNNING","COMPLETED","FAILED","SKIPPED")))
+            .put("receiptOnly",source.path("receiptOnly").asBoolean());
+        for(String field:List.of("nodeIds","evidenceIds","documents","pathIds")) {
+            JsonNode values=source.path(field);requireWorkflow(values.isArray()&&values.size()<=64);
+            var target=safe.putArray(field);
+            for(JsonNode value:values) {
+                requireWorkflow(value.isTextual()&&value.asText().length()<=640&&value.asText().matches("[A-Za-z0-9_:.-]+"));
+                target.add(value.asText());
+            }
+        }
+        JsonNode edges=source.path("edges");requireWorkflow(edges.isArray()&&edges.size()<=64);
+        var target=safe.putArray("edges");var nodes=new HashSet<String>();safe.path("nodeIds").forEach(n->nodes.add(n.asText()));
+        for(JsonNode edge:edges) {
+            String from=workflowText(edge,"from",640),to=workflowText(edge,"to",640);
+            requireWorkflow(nodes.contains(from)&&nodes.contains(to));
+            target.addObject().put("from",from).put("to",to).put("label",workflowChoice(edge,"label",Set.of("包含","主语","宾语","支持")));
+        }
+        JsonNode hops=source.path("hops");requireWorkflow(hops.isArray()&&hops.size()<=2);
+        var hopTarget=safe.putArray("hops");
+        for(JsonNode hop:hops){requireWorkflow(hop.isIntegralNumber()&&hop.asInt()>=1&&hop.asInt()<=2);hopTarget.add(hop.asInt());}
+        return safe;
+    }
+    private static String collaborationDetail(JsonNode source) {
+        JsonNode value=source.path("detail");
+        requireWorkflow(value.isTextual()&&value.asText().length()<=600);
+        return value.asText().replaceAll("\\p{Cc}"," ");
     }
     private static String workflowChoice(JsonNode source,String field,Set<String> allowed) {
         String value=workflowText(source,field,30);

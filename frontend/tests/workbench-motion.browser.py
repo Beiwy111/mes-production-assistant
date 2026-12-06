@@ -2,7 +2,7 @@
 import json,time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
 instrument=r"""
 window.__frames=[];window.__wire=[];window.__longTasks=[];
 new PerformanceObserver(list=>{window.__longTasks.push(...list.getEntries().map(e=>({at:e.startTime,duration:e.duration})))}).observe({type:'longtask',buffered:true});

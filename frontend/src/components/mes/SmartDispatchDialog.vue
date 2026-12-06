@@ -393,6 +393,7 @@ async function loadManualPreview() {
     const routes = ctx.processRoute || []
     preview.value = {
       planId: ctx.planId || selectedPlanId.value,
+      reviewVersion: ctx.reviewVersion,
       productModel: ctx.productModel,
       planQuantity: ctx.quantity,
       summary: routes.length
@@ -492,7 +493,7 @@ async function confirm() {
   } catch { return }
   confirming.value = true
   try {
-    const res = await mes.confirmSmartDispatch(selectedPlanId.value, userStore.username, userStore.roleKey, editableRows.value)
+    const res = await mes.confirmSmartDispatch(selectedPlanId.value, userStore.username, userStore.roleKey, editableRows.value, preview.value?.reviewVersion)
     ElMessage.success(res?.message || (isDispatchIntent.value ? '派工成功' : '工单生成成功'))
     visible.value = false
     emit('success', res)

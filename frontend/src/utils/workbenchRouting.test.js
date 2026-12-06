@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { prefersReadOnlyQuery, productionPreviewContext, productionPreviewIntent } from './workbenchRouting.js'
 
+test('stock and production split replies continue the current plan but never intercept unrelated inventory queries',()=>{
+  const previous={productionFlow:{taskManaged:true,status:'NEEDS_INPUT',actionCode:'saveProductionPlan'}}
+  for(const text of ['用库存18台，新生产17台','新生产17台，其余用库存','全部用库存','部分库存，部分新生产'])assert.equal(productionPreviewIntent(text,previous),true,text)
+  for(const text of ['库存有多少','为什么要新生产17台','不要新生产17台'])assert.equal(productionPreviewIntent(text,previous),false,text)
+  assert.equal(productionPreviewIntent('用库存18台，新生产17台'),false)
+})
+
 test('polite production requests open a preview while factual questions remain read only', () => {
   for (const text of ['你能帮我去排产吗', '帮我去制定生产计划呢', '可以帮我智能排产吗？', '请帮我生成生产计划', '帮我制定一下生产计划', '智能制定生产计划', '帮我做生产计划', '帮我给 PP901 排产吧', '能帮我智能派工吗？'])
     assert.equal(productionPreviewIntent(text), true, text)
@@ -56,4 +63,15 @@ test('explicit new-production choice resumes the managed task without order-inta
   assert.equal(productionPreviewIntent('那就全部新生产吧', previous), true)
   assert.equal(productionPreviewIntent('不要新生产', previous), false)
   assert.equal(productionPreviewIntent('新生产', null), false)
+})
+
+
+test('finished inbound and scoped slot replies route to confirmation without intercepting other chats', () => {
+ assert.equal(productionPreviewIntent('成品入库'),true)
+ const prev={productionFlow:{actionCode:'confirmInbound',status:'NEEDS_INPUT',taskManaged:true}}
+ assert.equal(productionPreviewIntent('选择 IN003',prev),true)
+ assert.equal(productionPreviewIntent('放入 FG-A01-5',prev),true)
+ assert.equal(productionPreviewIntent('今天天气怎么样',prev),false)
+ assert.equal(productionPreviewIntent('上传资料入库'),false)
+ assert.equal(productionPreviewIntent('查看成品入库记录'),false)
 })

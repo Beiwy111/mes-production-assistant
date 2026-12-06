@@ -23,41 +23,7 @@ public class MesResourceOccupancyService {
 
     @Transactional
     public Map<String, Object> releaseAllOccupancy() {
-        Map<String, Object> before = snapshotMetrics();
-
-        int dispatchUpdated = jdbcTemplate.update("""
-                UPDATE dispatch_task
-                SET status = 'COMPLETED',
-                    accepted_at = COALESCE(accepted_at, NOW()),
-                    completed_quantity = GREATEST(COALESCE(completed_quantity, 0), COALESCE(assigned_quantity, 0)),
-                    updated_at = NOW()
-                WHERE status IN ('ASSIGNED', 'ACCEPTED', 'PRODUCING', 'RUNNING', 'QC_PENDING')
-                """);
-
-        int equipmentUpdated = jdbcTemplate.update("""
-                UPDATE equipment
-                SET status = 'IDLE', updated_at = NOW()
-                WHERE status = 'RUNNING'
-                """);
-
-        int stationUpdated = jdbcTemplate.update("""
-                UPDATE prod_line_station
-                SET work_order_id = NULL,
-                    work_order_no = NULL,
-                    station_status = 'IDLE',
-                    alarm_flag = 0,
-                    updated_at = NOW()
-                WHERE work_order_id IS NOT NULL OR station_status <> 'IDLE'
-                """);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("released", true);
-        result.put("dispatchCompleted", dispatchUpdated);
-        result.put("equipmentSetIdle", equipmentUpdated);
-        result.put("stationsReleased", stationUpdated);
-        result.put("before", before);
-        result.put("after", snapshotMetrics());
-        return result;
+        throw LegacyCoreWrite.rejected();
     }
 
     private Map<String, Object> snapshotMetrics() {

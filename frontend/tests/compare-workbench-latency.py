@@ -1,7 +1,7 @@
 """Compare authoritative facts and real task intervals, ignoring only generated references."""
 import json
 from pathlib import Path
-root=Path('docs/ui-verification/parallel-agents')
+root=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/parallel-agents')
 before=json.loads((root/'before.json').read_text(encoding='utf-8'))
 after=json.loads((root/'after.json').read_text(encoding='utf-8'))
 def differences(a,b,path=''):

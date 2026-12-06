@@ -78,6 +78,19 @@ class KnowledgeEvidenceClientTest {
     }
     KnowledgeEvidenceClient client() { return new KnowledgeEvidenceClient(endpoint, secret, clock, Duration.ofSeconds(2)); }
 
+    @Test void preservesCosineComponentAndActualRankWithoutInventingMissingScores(){
+        var measured=hit();measured.put("score",.8123);measured.put("score_kind","cosine");measured.put("retrieval_rank",2);
+        response.put("hits",List.of(measured));
+        var result=client().retrieveQuestion("检测方法");
+        var hit=(Map<?,?>)((List<?>)result.get("hits")).get(0);
+        assertEquals(.8123,hit.get("score"));assertEquals("cosine",hit.get("score_kind"));assertEquals(2,hit.get("retrieval_rank"));
+        measured.remove("score");measured.remove("score_kind");
+        result=client().retrieveQuestion("检测方法");hit=(Map<?,?>)((List<?>)result.get("hits")).get(0);
+        assertFalse(hit.containsKey("score"));assertFalse(hit.containsKey("score_kind"));
+        measured.put("score",.8);measured.put("score_kind","probability");
+        assertEquals("NO_MATCHES",client().retrieveQuestion("检测方法").get("status"));
+    }
+
     void serveCatalog(AtomicReference<String> requested) {
         server.createContext("/internal/knowledge/catalog", exchange -> {
             requested.set(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawQuery());
@@ -161,6 +174,27 @@ class KnowledgeEvidenceClientTest {
         assertEquals(List.of(hit()), result.get("hits")); assertEquals(List.of(path()), result.get("graph_paths"));
         assertEquals("RESEARCH_ONLY", result.get("scope")); assertEquals("2026-11-09T00:00:00Z", result.get("retrieved_at"));
         assertFalse(result.toString().contains(secret)); assertFalse(result.toString().contains("SECRET-ORDER"));
+    }
+    @Test void receiptIdentitiesMustSurviveIndependentEvidenceValidation() {
+        response.put("resolved_entities",List.of("DEF_MURA","FORGED_ROOT"));
+        response.put("retrieval_stages",List.of(Map.of("stage","VECTOR_SEARCH","status","COMPLETED","receipt_only",true,
+            "evidence_refs",List.of(hit().get("evidence_ref"),"foreign:secret:chunk"),"rawSql","SELECT SECRET")));
+        var result=client().retrieve("QUALITY",List.of());
+        assertEquals(List.of("DEF_MURA"),result.get("resolved_entities"));
+        assertEquals(List.of(hit().get("evidence_ref")),result.get("vector_evidence_refs"));
+        assertFalse(result.toString().contains("FORGED_ROOT"));assertFalse(result.toString().contains("SECRET"));
+    }
+    @Test void verifiedCanonicalAliasesKeepSecondHopWithinTheSamePublicRelease() {
+        var first=path();var second=path();second.put("claim_id","claim2");second.put("subject_id","METHOD_ALIAS");second.put("object_id","OTHER_METHOD");second.put("hops",2);
+        first.put("object_canonical_id","ce_"+"d".repeat(32));second.put("subject_canonical_id","ce_"+"d".repeat(32));
+        first.put("object_alignment_status","EXACT_NORMALIZED");second.put("subject_alignment_status","EXACT_NORMALIZED");
+        first.put("object_alignment_scope","public:display_reference");second.put("subject_alignment_scope","public:display_reference");
+        first.put("object_source_entity_ids",List.of("IMAGE_INSPECTION","METHOD_ALIAS"));second.put("subject_source_entity_ids",List.of("IMAGE_INSPECTION","METHOD_ALIAS"));
+        response.put("graph_paths",List.of(first,second));
+        var result=client().retrieve("QUALITY",List.of());assertEquals(2,((List<?>)result.get("graph_paths")).size());
+        assertTrue(result.toString().contains("ce_"+"d".repeat(32)));
+        first.put("object_alignment_scope","tenant:OTHER");second.put("subject_alignment_scope","tenant:OTHER");
+        assertEquals(1,((List<?>)client().retrieve("QUALITY",List.of()).get("graph_paths")).size());
     }
     @Test void graphFailureRetainsVectorEvidenceAndExplainsMissingGraph() {
         response.put("mode_used", "vector"); response.put("graph_status", "UNAVAILABLE_OR_STALE");

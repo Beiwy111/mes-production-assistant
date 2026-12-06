@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True);context=browser.new_context(viewport={'width':1440,'height':1000},reduced_motion='no-preference')
  context.add_init_script(r"""window.__task=null;window.__cut=false;const original=window.fetch.bind(window);window.fetch=async(...args)=>{const r=await original(...args);if(!String(args[0]).endsWith('/runs/stream')||!r.ok)return r;let buffer='',count=0;const d=new TextDecoder();return new Response(r.body.pipeThrough(new TransformStream({transform(chunk,c){buffer+=d.decode(chunk,{stream:true});let i;while((i=buffer.indexOf('\n\n'))>=0){const f=buffer.slice(0,i);buffer=buffer.slice(i+2);const data=f.split('\n').find(s=>s.startsWith('data: '));if(data){const e=JSON.parse(data.slice(6));window.__task=e.task_id;if(e.type==='message_delta'&&++count>20&&window.__cut){c.error(new TypeError('Controlled transport disconnect'));return}}}c.enqueue(chunk)}})),{status:r.status,headers:r.headers})};""")

@@ -7,9 +7,10 @@ import java.util.regex.Pattern;
 
 /** Bind only identifiers/inputs a person can supply. Schedules and recipients come from MES. */
 public enum ProductionCommand {
+    INBOUND("confirmInbound", "taskId", "IN", "成品入库|成品.{0,5}(?:存入|入仓)|办理入库", "slotCode"),
     AUDIT("auditOrder", "orderId", "CO", "审核.*订单|订单.*审核|通过.*(?:订单|CO\\d)|驳回.*(?:订单|CO\\d)", "action", "reason"),
     TO_PLANNER("submitOrderToPlanner", "orderId", "CO", "(?:转交|交给|提交|转给|送交).{0,8}计划员"),
-    SCHEDULE("saveProductionPlan", "orderId", "CO", "排产|排程|(?:安排|制定|创建|生成|新建|编制|做).{0,8}(?:生产计划|计划)|安排生产", "planStart", "planEnd", "plannedQty", "schedulingMode", "planningTask", "orderIds", "fulfillment"),
+    SCHEDULE("saveProductionPlan", "orderId", "CO", "排产|排程|(?:安排|制定|创建|生成|新建|编制|做).{0,8}(?:生产计划|计划)|安排生产", "planStart", "planEnd", "plannedQty", "schedulingMode", "planningTask", "orderIds", "fulfillment", "stockQty"),
     PUBLISH("publishPlan", "planId", "PP", "发布.{0,10}(?:计划|PP)|(?:计划|PP).{0,18}发布"),
     TO_MANAGER("submitPlanToManager", "planId", "PP", "(?:转交|交给|提交|转给|送交).{0,8}主管"),
     REMIND("production.dispatch.remind", "dispatchId", "DT", "(?:提醒|催办|催一下|催促|通知).{0,25}(?:操作员|现场|接单|派工|开工|DT)|(?:派工|DT).{0,22}(?:提醒|催办|催促)"),
@@ -51,7 +52,7 @@ public enum ProductionCommand {
     }
 
     static boolean isInquiry(String text) {
-        if (Pattern.compile("怎么|怎样|如何|为什么|说明|介绍|查询|查一下|查看|有哪些|有多少|了吗|了没|是否|情况|进度|不要|别(?:再|给|做|提醒|派工)|取消|谁(?:来|在|负责|接单)|(?:给|由|是)谁|什么时候|什么是|哪(?:些|个|道)|能否查询").matcher(text).find()) return true;
+        if (Pattern.compile("怎么|怎样|如何|为什么|说明|介绍|查询|查一下|查看|分析|核查|协查|复核|有哪些|有多少|了吗|了没|是否|情况|进度|不要|别(?:再|给|做|提醒|派工)|取消|谁(?:来|在|负责|接单)|(?:给|由|是)谁|什么时候|什么是|哪(?:些|个|道)|能否查询").matcher(text).find()) return true;
         boolean politeRequest = Pattern.compile("帮我|替我|帮忙|麻烦|请(?:你|您)?|能否|能不能|可不可以").matcher(text).find();
         return !politeRequest && Pattern.compile("[吗么呢？?][。！!？?\\s]*$").matcher(text).find();
     }
@@ -88,6 +89,10 @@ public enum ProductionCommand {
                 throw new BusinessException(400, "请提供以 " + prefix + " 开头的完整业务编号");
             fields.put(idField, id);
         }
+        if (this == INBOUND) {
+            Matcher slot=Pattern.compile("(?i)FG[-_][A-Z0-9_-]+").matcher(text);
+            if(slot.find())fields.put("slotCode",slot.group().toUpperCase(Locale.ROOT));
+        }
         if (this == AUDIT) {
             if (text.contains("驳回") || text.contains("不通过") || text.contains("拒绝") || text.equals("reject")) fields.put("action", "reject");
             else if (text.contains("通过") || text.equals("pass")) fields.put("action", "pass");
@@ -105,8 +110,8 @@ public enum ProductionCommand {
                 com.upc.computer.service.ProductionPortfolioPlanner.orderNumbers(fields.get("orderIds"));
                 if(fields.containsKey("orderId"))throw new BusinessException(400,"单订单与多订单范围不能同时指定");
             }
-            if(fields.containsKey("fulfillment") && !Set.of("STOCK_FIRST","NEW_PRODUCTION").contains(fields.get("fulfillment")))
-                throw new BusinessException(400,"请选择库存优先或全量新生产");
+            if(fields.containsKey("fulfillment") && !Set.of("STOCK_FIRST","STOCK_ONLY","NEW_PRODUCTION","MIXED").contains(fields.get("fulfillment")))
+                throw new BusinessException(400,"请选择库存优先、部分新生产或全量新生产");
             Matcher dates = Pattern.compile("(?<!\\d)\\d{4}-\\d{2}-\\d{2}(?!\\d)").matcher(text);
             if (dates.find()) {
                 String first = dates.group();
@@ -117,8 +122,21 @@ public enum ProductionCommand {
                     fields.put("planEnd", first);
                 else fields.put("planStart", first);
             }
-            Matcher qty = Pattern.compile("(?<![\\d.])([1-9]\\d*)\\s*(?:台|件|套)").matcher(text);
-            if (qty.find()) fields.put("plannedQty", qty.group(1));
+            Matcher production = Pattern.compile("(?:新生产|生产|排产)\\s*([0-9]+)\\s*(?:台|件|套)").matcher(text);
+            Matcher stock = Pattern.compile("(?:用|使用|调用|取用)\\s*(?:现有|成品)?库存\\s*([0-9]+)\\s*(?:台|件|套)").matcher(text);
+            boolean hasProduction=production.find(),hasStock=stock.find();
+            if(hasProduction||hasStock) {
+                fields.remove("plannedQty");fields.remove("stockQty");fields.put("fulfillment","MIXED");
+                if(hasProduction)fields.put("plannedQty",production.group(1));
+                if(hasStock)fields.put("stockQty",stock.group(1));
+            } else if(text.matches(".*(?:全部|全量).{0,3}新生产.*") || text.strip().equals("新生产")) {
+                fields.remove("plannedQty");fields.remove("stockQty");fields.put("fulfillment","NEW_PRODUCTION");
+            } else if(text.matches(".*(?:全部|全用|都用|全部用).{0,4}库存.*")) {
+                fields.remove("plannedQty");fields.remove("stockQty");fields.put("fulfillment","STOCK_ONLY");
+            } else {
+                Matcher qty = Pattern.compile("(?<![\\d.])([1-9]\\d*)\\s*(?:台|件|套)").matcher(text);
+                if(qty.find())fields.put("plannedQty",qty.group(1));
+            }
             if (text.contains("交期优先")) fields.put("schedulingMode", "DELIVERY");
             if (text.contains("成本优先")) fields.put("schedulingMode", "COST");
             if (text.contains("均衡")) fields.put("schedulingMode", "BALANCE");

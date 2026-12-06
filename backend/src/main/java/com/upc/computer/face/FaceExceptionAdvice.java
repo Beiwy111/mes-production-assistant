@@ -16,7 +16,7 @@ public class FaceExceptionAdvice {
     public Result<Void> face(FaceException error) { return Result.fail(error.status(), error.getMessage()); }
     @ExceptionHandler(BusinessException.class)
     public Result<Void> business(BusinessException error) { return Result.fail(error.getCode(), "账号状态已变化，请使用密码登录或联系管理员"); }
-    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ExceptionHandler({HttpMessageNotReadableException.class, org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     public Result<Void> malformed() { return Result.fail(400, "请求格式无效"); }
     @ExceptionHandler(Exception.class)
     public Result<Void> unavailable() { return Result.fail(503, "人脸操作暂不可用，请检查数据库迁移、Redis 和服务配置；可继续使用密码登录"); }

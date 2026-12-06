@@ -47,6 +47,7 @@
           <el-input v-model="keyword" placeholder="质检单号 / 批次 / 产品" clearable size="default" style="width:220px" />
           <el-button v-if="isMaterial" type="primary" @click="openIncomingDialog">登记来料检</el-button>
           <el-button :loading="loading" @click="loadData">刷新</el-button>
+          <el-button v-if="trainingPoi" :disabled="!selected" :loading="savedExportLoading" @click="exportSelectedSaved">导出所选记录</el-button>
         </div>
       </div>
 
@@ -219,7 +220,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
@@ -236,6 +237,15 @@ import { FP_STATIONS } from '@/config/fpInspectionStations'
 import QcFiveStepWorkbench from '@/components/quality/QcFiveStepWorkbench.vue'
 import QcMaterialInspect from '@/components/quality/QcMaterialInspect.vue'
 import QualityReportPanel from '@/components/quality/QualityReportPanel.vue'
+import { exportSavedInspection } from '@/api/qualityReportExport'
+const trainingPoi = import.meta.env.VITE_TRAINING_POI === 'true'
+const savedExportLoading = ref(false)
+async function exportSelectedSaved() {
+  savedExportLoading.value = true
+  try { await exportSavedInspection(selected.value?.inspectionId) }
+  catch (error) { ElMessage.error(error.message || '导出失败') }
+  finally { savedExportLoading.value = false }
+}
 import SmartVisionWorkbench from '@/components/quality/SmartVisionWorkbench.vue'
 
 const route = useRoute()
@@ -995,12 +1005,14 @@ async function syncBeforeAiReport() {
 }
 
 onMounted(async () => {
+  window.addEventListener('mes:production-changed', loadData)
   await loadData()
   if (routeCategory.value) {
     category.value = routeCategory.value
     flowStep.value = 1
   }
 })
+onUnmounted(() => window.removeEventListener('mes:production-changed', loadData))
 
 watch(routeCategory, (val) => {
   if (val) {

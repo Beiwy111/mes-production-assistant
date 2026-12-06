@@ -24,7 +24,9 @@ public final class Stage5RuntimeMain {
             var natural=new NaturalLanguageRuntime(clock,new ReadOnlyNaturalAccess(factory,clock),knowledge,
                 new ConversationScopeStore(java.nio.file.Path.of("backend/assistant/rag/data/conversation-context"),"runtime",clock,env.get("MES_AGENT_BOOTSTRAP_KEY")));
             var runtime=new Stage5RuntimeServer(env,clock,new ReadOnlyDeliveryAccess(factory,clock),natural,port);
-            Runtime.getRuntime().addShutdownHook(new Thread(runtime::close,"stage5-shutdown"));
+            QualityA2aRuntime a2a;
+            try{a2a=QualityA2aRuntime.start(env,natural);}catch(Exception failure){runtime.close();throw failure;}
+            Runtime.getRuntime().addShutdownHook(new Thread(()->{runtime.close();a2a.close();},"stage5-shutdown"));
             runtime.start();
             System.out.println("Stage5 LOCAL_READONLY_PREVIEW listening on 127.0.0.1:"+port);
         } catch (Exception failure) {
@@ -53,11 +55,6 @@ public final class Stage5RuntimeMain {
         properties.setProperty("connectTimeout","5000");
         properties.setProperty("socketTimeout","20000");
         datasource.setDriverProperties(properties);
-        return readOnlyFactory(datasource);
-    }
-
-    /** Share the same fixed, SELECT-only mappers with the authenticated MES model endpoint. */
-    public static SqlSessionFactory readOnlyFactory(javax.sql.DataSource datasource) {
         Configuration configuration=new Configuration(new Environment("stage5-local-readonly-preview",new JdbcTransactionFactory(),datasource));
         configuration.setLogImpl(NoLoggingImpl.class);
         configuration.setCacheEnabled(false);

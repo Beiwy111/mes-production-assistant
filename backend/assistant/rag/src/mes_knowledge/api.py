@@ -4,13 +4,15 @@ import base64
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query as QueryParam
+from fastapi import Depends, FastAPI, Header, HTTPException, Query as QueryParam, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .retrieval import Busy, Unavailable
 from .catalog import CatalogChanged, catalog_page
 from .graph.search import GraphSearch
 from .documents import parse_document, DocumentError
+from .semantic_space import SemanticSpace
+from .neo4j_view import Neo4jView
 
 
 class ParseDocument(BaseModel):
@@ -69,6 +71,8 @@ def create_app(store, api_key: str, graph_store=None, *, experience=None, experi
     from .ingestion.routes import private_router
     app.include_router(private_router(ingestion, ingestion_key))
     graph_search = GraphSearch(store, graph_store)
+    semantic_space = SemanticSpace(store, ingestion)
+    neo4j_view = Neo4jView(store, graph_store, ingestion)
     if experience_key is not None and (len(experience_key) < 24 or hmac.compare_digest(experience_key, api_key)):
         raise ValueError('Experience retrieval needs a distinct internal credential')
 
@@ -80,6 +84,58 @@ def create_app(store, api_key: str, graph_store=None, *, experience=None, experi
         if not experience_key or not authorization or not hmac.compare_digest(
                 authorization.encode(), ('Bearer ' + experience_key).encode()):
             raise HTTPException(401, 'Authentication required')
+
+    @app.get('/internal/knowledge/neo4j')
+    def neo4j_snapshot(request: Request, scope: Literal['public', 'uploads'] = 'uploads',
+                       document_id: Annotated[str | None, QueryParam(pattern=r'^[A-Za-z0-9_-]{1,200}$')] = None,
+                       x_knowledge_owner: Annotated[str | None, Header()] = None,
+                       authorization: Annotated[str | None, Header()] = None):
+        expected = api_key if scope == 'public' else ingestion_key
+        if not expected or not authorization or not hmac.compare_digest(authorization.encode(), ('Bearer '+expected).encode()):
+            raise HTTPException(401, 'Authentication required')
+        if any(k not in {'scope','document_id'} or len(request.query_params.getlist(k)) != 1 for k in request.query_params):
+            raise HTTPException(422, 'Unsupported graph parameter')
+        if scope == 'uploads' and (not x_knowledge_owner or not x_knowledge_owner.isascii() or not x_knowledge_owner.isdigit() or not 0 < int(x_knowledge_owner) < 2**63):
+            raise HTTPException(422, 'Authenticated owner required')
+        try:
+            return neo4j_view.get(scope, document_id, int(x_knowledge_owner) if scope == 'uploads' else None)
+        except LookupError:
+            raise HTTPException(404, 'Published authorized document unavailable') from None
+        except CatalogChanged:
+            raise HTTPException(409, 'Graph changed; reload') from None
+        except Busy:
+            raise HTTPException(429, 'Graph busy; retry') from None
+        except ValueError:
+            raise HTTPException(422, 'Invalid graph scope') from None
+        except Exception:
+            raise HTTPException(503, 'Neo4j snapshot unavailable') from None
+
+    @app.get('/internal/knowledge/space')
+    def space(request: Request, scope: Literal['public', 'uploads', 'all'] = 'public',
+              release_id: Annotated[str | None, QueryParam(pattern=r'^[a-f0-9]{32}$')] = None,
+              job_id: Annotated[str | None, QueryParam(pattern=r'^[a-f0-9]{32}$')] = None,
+              x_knowledge_owner: Annotated[str | None, Header()] = None,
+              authorization: Annotated[str | None, Header()] = None):
+        expected = api_key if scope == 'public' else ingestion_key
+        if not expected or not authorization or not hmac.compare_digest(authorization.encode(), ('Bearer '+expected).encode()):
+            raise HTTPException(401, 'Authentication required')
+        if any(key not in {'scope', 'release_id', 'job_id'} or len(request.query_params.getlist(key)) != 1
+               for key in request.query_params):
+            raise HTTPException(422, 'Unsupported semantic space parameter')
+        try:
+            if scope != 'public' and (not x_knowledge_owner or not x_knowledge_owner.isascii() or not x_knowledge_owner.isdigit() or not 0 < int(x_knowledge_owner) < 2**63):
+                raise ValueError('Authenticated owner required')
+            return semantic_space.get(scope, release_id, job_id, int(x_knowledge_owner) if scope != 'public' else None)
+        except ValueError:
+            raise HTTPException(422, 'Invalid semantic space scope') from None
+        except LookupError:
+            raise HTTPException(404, 'Completed upload unavailable') from None
+        except CatalogChanged:
+            raise HTTPException(409, 'Semantic space changed; reload') from None
+        except Busy:
+            raise HTTPException(429, 'Semantic space busy; retry') from None
+        except Exception:
+            raise HTTPException(503, 'Semantic space unavailable') from None
 
     @app.post('/internal/experience/query', dependencies=[Depends(authorize_experience)])
     def experience_query(request: ExperienceQuery):

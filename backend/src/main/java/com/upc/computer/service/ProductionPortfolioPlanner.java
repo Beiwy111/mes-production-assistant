@@ -14,6 +14,7 @@ import java.util.*;
 /** Shared-stock, deadline-ordered planning. Creates drafts only, never dispatches people. */
 @Service
 public class ProductionPortfolioPlanner {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private CoreReviewVersions reviewVersions;
     private final CustomerOrderMapper orders;
     private final CustomerOrderItemMapper items;
     private final InventoryMapper inventory;
@@ -132,6 +133,7 @@ public class ProductionPortfolioPlanner {
             throw new BusinessException(409,"订单、库存或排程条件已变化，请重新预览后确认");
         var created=new ArrayList<Map<String,Object>>();
         for(var row:maps(fresh.get("orderPlans")))if(((Number)row.get("plannedQty")).intValue()>0){
+            if(reviewVersions!=null) row.put("reviewVersion",reviewVersions.current());
             var saved=new LinkedHashMap<>(scheduling.savePlanWithSchedule(row,operator));saved.put("orderId",row.get("orderId"));created.add(saved);
         }
         return Map.of("createdPlans",created,"message","已保存 "+created.size()+" 份生产计划草稿；尚未发布或派工","status","DRAFT");

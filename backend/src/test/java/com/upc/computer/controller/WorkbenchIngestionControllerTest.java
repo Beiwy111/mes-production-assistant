@@ -19,6 +19,9 @@ class WorkbenchIngestionControllerTest {
     void session(String role) {
         var user = new LoginResponse();
         user.setRoleCode(role);
+        user.setUserId(42L);user.setRoleId(4L);
+        var current=new com.upc.computer.entity.User();current.setUserId(42L);current.setStatus(1);current.setRoleId(4L);
+        when(auth.getCurrentUser(42L)).thenReturn(current);
         when(jwt.extractTokenFromHeader("Bearer session")).thenReturn("session");
         when(jwt.validateToken("session")).thenReturn(true);
         when(auth.getLoginSession("session")).thenReturn(user);
@@ -31,17 +34,14 @@ class WorkbenchIngestionControllerTest {
         rejected(401, () -> api.list(null));
     }
 
-    @Test void nonAdminCannotReadOrWriteAnyPrivateResource() {
+    @Test void nonAdminUsesOwnActiveIdentityWithoutAdminBypass() {
         session("QC");
         String header = "Bearer session";
-        rejected(403, () -> api.list(header));
-        rejected(403, () -> api.details(header, "id"));
-        rejected(403, () -> api.source(header, "id"));
-        rejected(403, () -> api.upload(header, null));
-        rejected(403, () -> api.retry(header, "id"));
-        rejected(403, () -> api.remove(header, "id"));
-        rejected(403, () -> api.removePublishedDocument(header, "id"));
-        rejected(403, () -> api.search(header, null));
+        assertEquals(42L,KnowledgeSession.owner(jwt,auth,header));
+        rejected(400, () -> api.details(header, "../foreign"));
+        rejected(400, () -> api.search(header, null));
+        auth.getCurrentUser(42L).setStatus(0);
+        rejected(401, () -> api.list(header));
     }
 
     @Test void adminStillNeedsValidIdentifierQueryAndFilename() {

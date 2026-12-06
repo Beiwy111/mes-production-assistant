@@ -14,6 +14,16 @@ import {
   serializeWorkbenchSessions,
 } from './agentWorkbench.js'
 
+test('chat history retains image identifiers but strips object URLs and binary image fields', () => {
+  const metadata = { id: 'photo-1', name: 'screen.jpg', type: 'image/jpeg', size: 1024 }
+  const sessions = [{ id: 'session-1', title: '照片', messages: [{ id: 'user-1', role: 'user', text: '检查图片',
+    images: [{ ...metadata, url: 'blob:temporary', base64: 'data:image/jpeg;base64,private' },
+      { id: '../bad', name: 'bad.jpg', type: 'image/jpeg', size: 4 }] }] }]
+  const encoded = serializeWorkbenchSessions(sessions)
+  assert.ok(!encoded.includes('blob:') && !encoded.includes('base64'))
+  assert.deepEqual(restoreSessions(encoded)[0].messages[0].images, [metadata])
+})
+
 test('dynamic planner rounds and real return-to-supervisor handoffs survive normalization', () => {
   const message = createAssistantMessage()
   applyWorkbenchEvent(message, { type: 'run', runId: 'dynamic-run' })
@@ -319,6 +329,16 @@ const workflowEvent = (seq, kind = 'AGENT_STARTED', fields = {}) => ({
 })
 const workflowSnapshot = (events, extra = {}) => ({
   type: 'workflow', runId: 'r1', invalidated: false, plan: null, events, ...extra,
+})
+
+test('quality collaboration requests remain visible with bounded reasons', () => {
+  const message = createAssistantMessage()
+  applyWorkbenchEvent(message, { type: 'run', runId: 'r1' })
+  applyWorkbenchEvent(message, workflowSnapshot([workflowEvent(1, 'COLLABORATION_REQUESTED', {
+    status: 'COMPLETED', label: '质量专家请求设备协查', detail: '质'.repeat(600),
+  })]))
+  assert.equal(message.workflow.events[0]?.kind, 'COLLABORATION_REQUESTED')
+  assert.equal(message.workflow.events[0].detail.length, 200)
 })
 
 test('workflow snapshots reject foreign runs and regressions, deduplicate and bound fields', () => {

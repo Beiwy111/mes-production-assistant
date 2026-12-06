@@ -47,9 +47,10 @@ with sync_playwright() as pw:
     page.get_by_text('WO202611001', exact=True).first.wait_for(state='attached',timeout=180000)
     page.get_by_label('停止回答', exact=True).wait_for(state='hidden',timeout=180000)
     page.get_by_label('选择图片或文本资料').set_input_files(str(photo))
-    page.get_by_label('图片分析方式').select_option('screen')
+    assert page.get_by_label('图片分析方式').count() == 0
+    page.get_by_label('输入问题', exact=True).fill('帮我检测这个屏幕照片')
     page.get_by_label('发送问题', exact=True).click()
-    page.get_by_text('查看 YOLO 标注图', exact=True).wait_for(timeout=90000)
+    page.locator('figure.detection-frame img').last.wait_for(timeout=120000)
     with page.expect_response(lambda r: r.url.endswith('/images/continue')) as location:
         ask('划痕在哪个位置？')
     assert location.value.headers['content-type'].startswith('application/x-ndjson')

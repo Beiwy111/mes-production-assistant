@@ -25,6 +25,10 @@ public class FaceAuthProperties {
     private int challengeSeconds = 120;
     private int maxFailures = 5;
     private int attemptWindowSeconds = 300;
+    private String livenessUrl = "";
+    private String livenessApiKey = "";
+    private double livenessThreshold = 0.90;
+    private int livenessTimeoutSeconds = 5;
     public boolean configured() {
         return recognitionApiKey != null && !recognitionApiKey.isBlank()
                 && detectionApiKey != null && !detectionApiKey.isBlank();

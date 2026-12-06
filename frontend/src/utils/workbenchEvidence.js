@@ -64,6 +64,7 @@ const DATE_LABELS = {
 const PERIODS = { CURRENT: '当前记录', TODAY: '今天', LAST_7_DAYS: '最近七天', THIS_MONTH: '本月' }
 const BASIS = {
   MATCHING_DATABASE_RECORDS: '符合查询条件的数据库记录数',
+  CURRENT_ROWS_OF_PREVIOUSLY_DISPLAYED_RECORDS: '在上一轮已展示记录中，重新核对并筛选的结果',
   PER_RECORD_PER_MATERIAL_UNIT: '数量按每条记录、各物料单位分别查看',
   NO_CROSS_MATERIAL_TOTAL: '不同物料数量不合计',
   CURRENT_RECORDS_NOT_HISTORICAL_SNAPSHOTS: '当前记录，不代表历史时点快照',
@@ -199,6 +200,7 @@ export function safeSourceUrl(value) {
     return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''
   } catch { return '' }
 }
+import { validUploadHit, validUploadPath } from './uploadEvidence.js'
 const textValue = (value) => typeof value === 'string' ? value : ''
 const strings = (value) => Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []
 const normalizedQuote = (value) => textValue(value).replace(/\s+/g, ' ').trim()
@@ -212,7 +214,7 @@ export function knowledgeEvidence(result) {
 export function verifiedPublicRecords(bundle, includeHits, includePaths) {
   const originalHits = rowsOf(bundle.hits)
   const hits = includeHits ? originalHits.filter((hit) =>
-    ['PUBLIC_RESEARCH','PUBLIC_MANUAL','PUBLIC_STANDARD'].includes(hit.authority_type) && typeof bundle.release_id === 'string' && !!bundle.release_id &&
+    validUploadHit(hit) || ['PUBLIC_RESEARCH','PUBLIC_MANUAL','PUBLIC_STANDARD'].includes(hit.authority_type) && typeof bundle.release_id === 'string' && !!bundle.release_id &&
     hit.release_id === bundle.release_id && typeof hit.document_id === 'string' && !!hit.document_id &&
     typeof hit.chunk_id === 'string' && !!hit.chunk_id && typeof hit.document_version === 'string' && !!hit.document_version &&
     hit.evidence_ref === `${bundle.release_id}:${hit.document_id}:${hit.chunk_id}` &&
@@ -222,7 +224,7 @@ export function verifiedPublicRecords(bundle, includeHits, includePaths) {
   const refs = new Map(hits.map((hit) => [hit.evidence_ref, hit]))
   const originalPaths = rowsOf(bundle.graph_paths)
   const paths = includePaths
-    ? originalPaths.filter((path) => path.scope === 'RESEARCH_ONLY' && path.authority_type === 'PUBLIC_RESEARCH' &&
+    ? originalPaths.filter((path) => validUploadPath(path, refs) || path.scope === 'RESEARCH_ONLY' && path.authority_type === 'PUBLIC_RESEARCH' &&
       path.review_status === 'SOURCE_VERIFIED' && !!bundle.graph_release_id && path.graph_release_id === bundle.graph_release_id &&
       ['DETECTS', 'USES', 'CLASSIFIES'].includes(path.relation) && !!normalizedQuote(path.quote) &&
       Array.isArray(path.evidence_refs) && path.evidence_refs.length > 0 && path.evidence_refs.every((ref) => {

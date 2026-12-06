@@ -11,6 +11,7 @@ import * as knowledge from '../../utils/knowledgeSources.js'
 
 const { descriptor } = parse(readFileSync(new URL('./AgentInspector.vue', import.meta.url), 'utf8'))
 const dependencies = { vue, '@/utils/agentWorkbench': agents, '@/utils/agentInspector': inspector, '@/utils/knowledgeSources': knowledge,
+  './effects/AgentParticleNetwork.vue': { render:()=>null },
   './AgentStatusIndicator.vue': { props:['status'], setup:props=>()=>vue.h('span',{'data-status':props.status}) },
   'lucide-vue-next': Object.fromEntries(['Bot', 'Check', 'ChevronRight', 'Circle', 'CircleAlert', 'LoaderCircle', 'Network', 'X'].map((name) => [name, () => null])) }
 function loadComponent(descriptor) {

@@ -11,6 +11,9 @@ public final class CrossOrderRiskAnalysis {
     public static List<Map<String,Object>> summarize(List<Map<String,Object>> orders,List<Map<String,Object>> lines,List<Map<String,Object>> deliveries,LocalDate today) {
         var result=new ArrayList<Map<String,Object>>();
         for(var order:orders) {
+            if(Set.of("CANCELLED","REJECTED").contains(String.valueOf(order.get("status")))) {
+                var row=base(order);row.put("risk_status","EXCLUDED");row.put("risk_reason","已取消或已作废订单，不计入待交付");result.add(row);continue;
+            }
             String id=String.valueOf(order.get("record_id"));
             var own=lines.stream().filter(l->id.equals(String.valueOf(l.get("order_id")))).toList();
             var shipped=deliveries.stream().filter(l->id.equals(String.valueOf(l.get("order_id")))).toList();

@@ -24,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class InspectionRoundHistoryTest {
+    @Test void failedRecheckAndClosedDecisionsEmitQcRefreshWithoutReleasingStock(){
+        var changes=mock(com.upc.computer.training.events.TrainingEvents.class);ReflectionTestUtils.setField(service,"trainingEvents",changes);inspection.setInspectionNo("QI11");
+        service.failInspection(11L,"外观","划伤",java.math.BigDecimal.ONE,"GENERAL","不合格","qc");service.requireRecheck(11L,"复检","qc");service.recheckFail(11L,"外观","划伤",java.math.BigDecimal.ONE,"GENERAL","不合格","qc");service.closeInspection(11L,"关闭","qc");
+        var details=org.mockito.ArgumentCaptor.forClass(Map.class);verify(changes,times(4)).notice(eq("quality.inspection.changed"),eq("QI11"),eq("QC"),eq(""),anyString(),anyString(),eq("/quality/fp/inspection"),eq("quality"),details.capture());assertEquals(List.of("FAILED","RECHECK_REQUIRED","FAILED","CLOSED"),details.getAllValues().stream().map(m->m.get("status")).toList());verify((MesWorkflowService)ReflectionTestUtils.getField(service,"mesWorkflowService"),never()).afterInspectionPassed(any(),anyString(),anyString());
+    }
     private final QualityInspectionRoundMapper rounds = mock(QualityInspectionRoundMapper.class);
     private final InspectionRoundHistory history = new InspectionRoundHistory(rounds, mock(JwtUtil.class));
     private final QualityServiceImpl service = new QualityServiceImpl();

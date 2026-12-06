@@ -26,6 +26,10 @@ function Read-AgentRuntimeConfig {
     $allowed = @('MES_AGENT_BOOTSTRAP_KEY','MES_AGENT_SUP_KEY','MES_AGENT_ORDER_KEY','MES_AGENT_SUPPLY_KEY',
         'MES_AGENT_PRODUCTION_KEY','MES_AGENT_QUALITY_KEY','MES_AGENT_EQUIPMENT_KEY','MES_AGENT_AFTERSALES_KEY',
         'MES_AGENT_ALLOWED_ORDER_IDS','MES_AGENT_JDBC_URL','MES_AGENT_JDBC_USER','MES_AGENT_JDBC_PASSWORD','MES_AGENT_PORT')
+    $optionalA2a = @('MES_QUALITY_A2A_ENABLED','MES_QUALITY_A2A_PORT','MES_QUALITY_A2A_TOKEN',
+        'MES_QUALITY_A2A_DIFY_URL','MES_QUALITY_A2A_QUALITY_KEY','MES_QUALITY_A2A_EQUIPMENT_KEY')
+    $required = $allowed
+    $allowed += $optionalA2a
     $values = @{}
     foreach ($line in [IO.File]::ReadAllLines([IO.Path]::GetFullPath($Path))) {
         if ([string]::IsNullOrWhiteSpace($line) -or $line.TrimStart().StartsWith('#')) { continue }
@@ -35,7 +39,7 @@ function Read-AgentRuntimeConfig {
         }
         $values[$parts[0]] = $parts[1]
     }
-    foreach ($key in $allowed | Where-Object { $_ -ne 'MES_AGENT_PORT' -and $_ -notlike 'MES_AGENT_JDBC_*' }) {
+    foreach ($key in $required | Where-Object { $_ -ne 'MES_AGENT_PORT' -and $_ -notlike 'MES_AGENT_JDBC_*' }) {
         if (-not $values.ContainsKey($key)) { throw ('Missing local setting: ' + $key) }
     }
     if ($values['MES_AGENT_ALLOWED_ORDER_IDS'] -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {

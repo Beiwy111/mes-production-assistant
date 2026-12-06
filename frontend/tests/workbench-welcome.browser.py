@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out = Path('docs/ui-verification/centered-welcome')
+out = (Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/centered-welcome')
 out.mkdir(parents=True, exist_ok=True)
 report = {'errors': [], 'checks': [], 'viewports': [], 'businessWrites': False}
 with sync_playwright() as p:

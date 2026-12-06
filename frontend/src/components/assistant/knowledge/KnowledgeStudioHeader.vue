@@ -1,6 +1,6 @@
 <script setup>
-import { BookOpen, Expand, FolderInput, Minimize, Share2, X } from 'lucide-vue-next'
-defineProps({ tab:String, canIngest:Boolean, maximized:Boolean })
+import { BookOpen, Database, Expand, FolderInput, Minimize, Share2, X } from 'lucide-vue-next'
+defineProps({ tab:String, canIngest:Boolean, canInspectNeo4j:Boolean, maximized:Boolean })
 defineEmits(['view', 'maximize', 'close'])
 </script>
 
@@ -9,10 +9,11 @@ defineEmits(['view', 'maximize', 'close'])
     <div class="ks-heading"><BookOpen aria-hidden="true"/><h2>知识管理工作台</h2></div>
     <nav aria-label="知识工作台视图">
       <button :aria-pressed="tab==='graph'" @click="$emit('view','graph')"><Share2/>图谱浏览</button>
-      <button v-if="canIngest" :aria-pressed="tab==='upload'" @click="$emit('view','upload')"><FolderInput/>资料入库</button>
+      <button v-if="canIngest" :aria-pressed="tab==='upload'" @click="$emit('view','upload')"><FolderInput/>我的私有库</button>
+      <button v-if="canInspectNeo4j" :aria-pressed="tab==='neo4j'" @click="$emit('view','neo4j')"><Database/>Neo4j</button>
     </nav>
     <div class="ks-window-actions">
-      <button :aria-label="maximized?'退出全屏':'全屏查看'" :title="maximized?'退出全屏':'全屏查看'" @click="$emit('maximize')"><Minimize v-if="maximized"/><Expand v-else/></button>
+      <button :aria-label="maximized?'退出图谱沉浸模式':'进入图谱沉浸模式'" :title="maximized?'退出图谱沉浸模式':'进入图谱沉浸模式'" @click="$emit('maximize')"><Minimize v-if="maximized"/><Expand v-else/></button>
       <button aria-label="关闭窗口" title="关闭窗口" @click="$emit('close')"><X/></button>
     </div>
   </header>

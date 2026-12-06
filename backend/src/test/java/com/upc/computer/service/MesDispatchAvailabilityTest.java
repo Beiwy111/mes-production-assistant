@@ -87,4 +87,16 @@ class MesDispatchAvailabilityTest {
         assertThat(result.get("canSubmit")).isEqualTo(false);
         assertThat(((Map<?,?>)((List<?>)result.get("recommendations")).get(0)).get("recommendedOperator")).isEqualTo("");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"MAINTAINING","SCRAPPED"})
+    void actualMaintenanceAndScrappedEquipmentAreNotRecommendedOrApproved(String status) {
+        var machine=machines.equipmentList().get(0);machine.setStatus(status);machine.setEquipmentType("主板线");
+        var preview=service.previewAssignments("PP123",Map.of(),Set.of(),false);
+        assertThat(preview.get("canSubmit")).isEqualTo(false);
+        var row=(Map<?,?>)((List<?>)preview.get("recommendations")).get(0);
+        assertThat(row.get("equipmentCode")).isEqualTo("");
+        var checked=service.validateRecommendations("PP123",List.of(Map.of("processStep","主板装配","recommendedOperator","li_operator","equipmentCode","EQ1","planQty",10)));
+        assertThat(checked.get("canSubmit")).isEqualTo(false);
+    }
 }

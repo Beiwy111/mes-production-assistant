@@ -19,7 +19,7 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
     private static final int MAX_CATALOG_BYTES = 4 * 1024 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String RESEARCH_LIMIT = "论文、公开手册和公开标准的适用范围以原文为准。企业 SOP 与产品验收须核对厂内批准版本。";
-    private static final Set<String> HIT_FIELDS = Set.of("document_id", "document_version", "chunk_id", "title", "text", "page_start", "page_end", "location_type", "source_url", "license", "authority_type", "release_id", "evidence_ref", "evidence_path", "score", "retrieval_source");
+    private static final Set<String> HIT_FIELDS = Set.of("document_id", "document_version", "chunk_id", "title", "text", "page_start", "page_end", "location_type", "source_url", "license", "authority_type", "release_id", "evidence_ref", "evidence_path", "score", "score_kind", "retrieval_rank", "retrieval_source");
     private static final Set<String> PATH_FIELDS = Set.of("claim_id", "statement", "relation", "quote", "document_id", "document_version", "page", "subject_id", "subject_name", "object_id", "object_name", "hops", "graph_release_id", "evidence_refs", "authority_type", "scope", "review_status");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
         .followRedirects(HttpClient.Redirect.NEVER).proxy(new ProxySelector() {
@@ -31,6 +31,7 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
     private final String experienceKey;
     private final Clock clock;
     private final Duration timeout;
+    private UploadKnowledgeClient uploads = new UploadKnowledgeClient(null);
 
     /** Production callers may only select the fixed local service, with an optional query path. */
     public KnowledgeEvidenceClient(URI base, String apiKey, Clock clock) {
@@ -60,8 +61,36 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
     }
 
     public static KnowledgeEvidenceClient fromEnvironment(Map<String,String> environment, Clock clock) {
-        return new KnowledgeEvidenceClient(ENDPOINT, environment.get("MES_KNOWLEDGE_API_KEY"),
+        var client = new KnowledgeEvidenceClient(ENDPOINT, environment.get("MES_KNOWLEDGE_API_KEY"),
             environment.get("MES_KNOWLEDGE_EXPERIENCE_API_KEY"), clock, Duration.ofSeconds(15), false);
+        String key=environment.getOrDefault("MES_KNOWLEDGE_INGESTION_API_KEY","");
+        if(key.length()>=24)client.uploads=new UploadKnowledgeClient((path,body,owner)->{
+            var response=client.post(ENDPOINT.resolve("/internal/ingestion/"+path),key,body,owner);
+            if(response.toString().contains(key))throw new IOException("Invalid upload response");
+            return response;
+        });
+        return client;
+    }
+
+    @Override public boolean validateUploads(Map<String,Object> bundle,AssistantReadPolicy policy){return uploads.validate(bundle,policy);}
+    @Override public Map<String,Object> retrieveAuthorized(String query,boolean graph,AssistantReadPolicy policy){
+        if(UploadKnowledgeClient.requested(query))return uploads.retrieve(query,graph,policy);
+        var publicBundle=retrievePlanned(query,graph);
+        if(query.matches("(?is).*(公开(?:资料|论文|文献|手册|标准|知识)|public paper).*"))return publicBundle;
+        var privateBundle=uploads.retrieve(query,graph,policy);
+        if(!"MATCHES".equals(privateBundle.get("status")))return publicBundle;
+        var merged=new LinkedHashMap<>(publicBundle);
+        for(String field:List.of("hits","graph_paths","limitations","missing_information")){
+            var combined=new ArrayList<Object>();
+            if(privateBundle.get(field) instanceof List<?> list)combined.addAll(list);
+            if(publicBundle.get(field) instanceof List<?> list)combined.addAll(list);
+            merged.put(field,combined);
+        }
+        merged.put("status","MATCHES");merged.put("scope","AUTHORIZED_KNOWLEDGE");
+        if(!UploadKnowledgeClient.rows(merged.get("graph_paths")).isEmpty()){
+            merged.put("graph_status","MATCHES");merged.put("mode_used","graph_assisted");
+        }
+        return merged;
     }
 
     public Map<String,Object> retrieve(String role, List<Map<String,Object>> businessEvidence) {
@@ -149,6 +178,7 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
             }
             var bundle=verified(body,query);
             bundle.put("requested_mode",mode);
+            bundle.put("retrieval_stages",KnowledgeRetrievalTrace.receipts(bundle));
             return bundle;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -159,8 +189,12 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
     }
 
     private Map<String,Object> post(URI uri,String key,Map<String,Object> payload) throws Exception {
-        HttpRequest request=HttpRequest.newBuilder(uri).timeout(timeout).header("Content-Type","application/json")
-            .header("Authorization","Bearer "+key).POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload))).build();
+        return post(uri,key,payload,null);
+    }
+    private Map<String,Object> post(URI uri,String key,Map<String,Object> payload,Long owner) throws Exception {
+        var builder=HttpRequest.newBuilder(uri).timeout(timeout).header("Content-Type","application/json").header("Authorization","Bearer "+key);
+        if(owner!=null)builder.header("X-Knowledge-Owner",Long.toString(owner));
+        HttpRequest request=builder.POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(payload))).build();
         return send(request, MAX_BYTES);
     }
 
@@ -207,7 +241,7 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
         }
         var paths = new ArrayList<Map<String,Object>>();
         for (var raw : rawPaths) {
-            var claim = fields(raw, PATH_FIELDS);
+            var claim = alignedPath(raw);
             if (!scalarFields(claim, "evidence_refs") || !validPathMetadata(claim, graphRelease)
                     || !string(claim.get("document_id")).matches("[A-Za-z0-9_-]{1,200}")
                     || !string(claim.get("document_version")).matches("[a-f0-9]{64}") || number(claim.get("page")) < 1)
@@ -235,6 +269,7 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
 
     private static boolean scalarFields(Map<String,Object> fields, String listKey) {
         return fields.entrySet().stream().allMatch(e -> e.getKey().equals(listKey)
+                || e.getKey().equals("subject_source_entity_ids") || e.getKey().equals("object_source_entity_ids")
                 || e.getValue() instanceof String || e.getValue() instanceof Number);
     }
 
@@ -269,17 +304,27 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
         String graphRelease = string(body.get("graph_release_id"));
         List<Map<String,Object>> paths = new ArrayList<>();
         for (Object raw : (List<?>) body.get("graph_paths")) {
-            Map<String,Object> path = fields(raw, PATH_FIELDS);
+            Map<String,Object> path = alignedPath(raw);
             if (paths.size() < 8 && validPath(path, graphRelease, hits)) paths.add(path);
         }
         // Invalid evidence can disconnect a second hop. Keep only paths still reachable from returned roots.
-        Set<String> reached = new HashSet<>(strings(body.get("resolved_entities")));
+        Map<String,String> identities = new HashMap<>();
+        for(var path:paths)for(String role:List.of("subject","object")) {
+            String id=string(path.get(role+"_id")),canonical=string(path.get(role+"_canonical_id"));
+            String identity=canonical.isEmpty()?id:canonical;
+            identities.put(id,identity);
+            for(String alias:strings(path.get(role+"_source_entity_ids")))identities.put(alias,identity);
+        }
+        Set<String> reached = new HashSet<>();
+        for(String root:strings(body.get("resolved_entities")))reached.add(identities.getOrDefault(root,root));
         List<Map<String,Object>> rooted = new ArrayList<>();
         for (int hop = 1; hop <= 2; hop++) {
             Set<String> frontier = Set.copyOf(reached);
             for (Map<String,Object> path : paths) {
-                if (number(path.get("hops")) == hop && (frontier.contains(string(path.get("subject_id"))) || frontier.contains(string(path.get("object_id"))))) {
-                    rooted.add(path); reached.add(string(path.get("subject_id"))); reached.add(string(path.get("object_id")));
+                String subject=identities.getOrDefault(string(path.get("subject_id")),string(path.get("subject_id")));
+                String object=identities.getOrDefault(string(path.get("object_id")),string(path.get("object_id")));
+                if (number(path.get("hops")) == hop && (frontier.contains(subject) || frontier.contains(object))) {
+                    rooted.add(path); reached.add(subject); reached.add(object);
                 }
             }
         }
@@ -301,6 +346,18 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
         bundle.put("mode_used", rooted.isEmpty() ? "vector" : "graph_assisted"); bundle.put("graph_status", graphStatus);
         bundle.put("graph_release_id", rooted.isEmpty() ? null : graphRelease);
         bundle.put("hits", List.copyOf(hits.values())); bundle.put("graph_paths", List.copyOf(rooted));
+        Set<String> visibleEntities = new HashSet<>();
+        for (var path : rooted)for(String role:List.of("subject","object")) {
+            visibleEntities.add(string(path.get(role+"_id")));visibleEntities.addAll(strings(path.get(role+"_source_entity_ids")));
+        }
+        bundle.put("resolved_entities", strings(body.get("resolved_entities")).stream().filter(visibleEntities::contains).distinct().toList());
+        // A graph hit may also have been returned by vector search before deduplication.
+        // Keep only completion-receipt references that survived our independent evidence checks.
+        if(body.get("retrieval_stages") instanceof List<?> stages)for(Object value:stages)
+            if(value instanceof Map<?,?> receipt && "VECTOR_SEARCH".equals(receipt.get("stage"))
+                && "COMPLETED".equals(receipt.get("status")) && Boolean.TRUE.equals(receipt.get("receipt_only"))) {
+                bundle.put("vector_evidence_refs",strings(receipt.get("evidence_refs")).stream().filter(hits::containsKey).distinct().toList());break;
+            }
         bundle.put("limitations", List.copyOf(new LinkedHashSet<>(limitations)));
         bundle.put("missing_information", List.copyOf(new LinkedHashSet<>(missing)));
         return bundle;
@@ -314,7 +371,30 @@ public final class KnowledgeEvidenceClient implements NaturalLanguageRuntime.Res
             && ("/internal/knowledge/evidence/" + release + "/" + chunk).equals(hit.get("evidence_path"))
             && Set.of("PUBLIC_RESEARCH","PUBLIC_MANUAL","PUBLIC_STANDARD").contains(string(hit.get("authority_type"))) && number(hit.get("page_start")) >= 1
             && number(hit.get("page_end")) >= number(hit.get("page_start"))
-            && !string(hit.get("text")).isBlank() && !string(hit.get("title")).isBlank() && safeSource(hit.get("source_url"));
+            && !string(hit.get("text")).isBlank() && !string(hit.get("title")).isBlank() && safeSource(hit.get("source_url"))
+            && validScoreMetadata(hit);
+    }
+
+    private static boolean validScoreMetadata(Map<String,Object> hit) {
+        if(hit.containsKey("score") && (!(hit.get("score") instanceof Number score) || !Double.isFinite(score.doubleValue())
+                || score.doubleValue() < -1.000001 || score.doubleValue() > 1.000001))return false;
+        if(hit.containsKey("score_kind") && (!"cosine".equals(hit.get("score_kind")) || !hit.containsKey("score")))return false;
+        if(hit.containsKey("retrieval_rank") && (!(hit.get("retrieval_rank") instanceof Number rank)
+                || rank.doubleValue()!=Math.rint(rank.doubleValue()) || rank.doubleValue()<1 || rank.doubleValue()>10000))return false;
+        return true;
+    }
+
+    private static Map<String,Object> alignedPath(Object raw) {
+        var path=fields(raw,PATH_FIELDS);
+        if(raw instanceof Map<?,?> source)for(String role:List.of("subject","object")) {
+            String canonical=string(source.get(role+"_canonical_id"));
+            if(canonical.matches("ce_[a-f0-9]{32}") && "EXACT_NORMALIZED".equals(source.get(role+"_alignment_status"))
+                && "public:display_reference".equals(source.get(role+"_alignment_scope"))) {
+                path.put(role+"_canonical_id",canonical);path.put(role+"_alignment_status","EXACT_NORMALIZED");path.put(role+"_alignment_scope","public:display_reference");
+                path.put(role+"_source_entity_ids",strings(source.get(role+"_source_entity_ids")).stream().filter(id->id.matches("[A-Z][A-Z0-9_]{1,63}")).distinct().toList());
+            }
+        }
+        return path;
     }
 
     private static boolean validPath(Map<String,Object> path, String graphRelease, Map<String,Map<String,Object>> hits) {

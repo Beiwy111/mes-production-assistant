@@ -43,6 +43,11 @@ public final class Stage5RuntimeServer implements AutoCloseable {
     public Stage5RuntimeServer(Map<String,String> env, Clock clock,
             Function<Function<AiDeliveryQueryService,Map<String,Object>>,Map<String,Object>> access,
             NaturalLanguageRuntime natural,int port) throws IOException {
+        this(env,clock,access,natural,port,"127.0.0.1");
+    }
+    public Stage5RuntimeServer(Map<String,String> env, Clock clock,
+            Function<Function<AiDeliveryQueryService,Map<String,Object>>,Map<String,Object>> access,
+            NaturalLanguageRuntime natural,int port,String bindAddress) throws IOException {
         this.natural=natural;
         this.clock = Objects.requireNonNull(clock); this.access = Objects.requireNonNull(access);
         Set<String> unique = new HashSet<>();
@@ -61,7 +66,8 @@ public final class Stage5RuntimeServer implements AutoCloseable {
             orders.add(value);
         }
         allowedOrders = Set.copyOf(orders);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
+        if(!Set.of("127.0.0.1","0.0.0.0").contains(bindAddress))throw new IllegalArgumentException("Invalid service bind address");
+        server = HttpServer.create(new InetSocketAddress(bindAddress, port), 16);
         executor = new ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16),
                 new ThreadPoolExecutor.AbortPolicy());
         server.setExecutor(executor);
@@ -70,7 +76,7 @@ public final class Stage5RuntimeServer implements AutoCloseable {
 
     public void start() { server.start(); }
     public int port() { return server.getAddress().getPort(); }
-    @Override public void close() { server.stop(0); executor.shutdownNow(); }
+    @Override public void close() { server.stop(0); executor.shutdownNow(); if(natural!=null)natural.close(); }
 
     private void handle(HttpExchange exchange) throws IOException {
         int status = 200; Map<String,Object> response;
@@ -96,8 +102,9 @@ public final class Stage5RuntimeServer implements AutoCloseable {
         String path=exchange.getRequestURI().getRawPath();String[] parts=path.split("/",-1);
         if(exchange.getRequestURI().getRawQuery()!=null||path.contains("%")||parts.length!=7||!parts[1].equals("stage5")||!parts[2].equals("runs")
             ||!parts[3].matches("[a-f0-9-]{36}")||!parts[4].equals("tasks")||!Set.of("QUALITY","AFTERSALES").contains(parts[5])||!parts[6].equals("research"))throw fail(404,"NOT_FOUND");
-        requireRole(authenticate(exchange),parts[5]);method(exchange,"POST");body(exchange,Set.of());
-        if(natural!=null&&natural.contains(parts[3]))return ok(natural.research(parts[3],parts[5]));
+        requireRole(authenticate(exchange),parts[5]);method(exchange,"POST");JsonNode input=body(exchange,Set.of("taskRef"));
+        if(natural!=null&&natural.contains(parts[3]))return ok(natural.research(parts[3],parts[5],optionalTaskRef(input)));
+        if(input.has("taskRef"))throw fail(400,"INVALID_REQUEST");
         // Legacy previews keep their established knowledge tool and immutable authorized scope.
         synchronized(this){return ok(begin(requireRun(parts[3]),parts[5]));}
     }
@@ -123,17 +130,30 @@ public final class Stage5RuntimeServer implements AutoCloseable {
         String action = parts[4];
         if(natural!=null && natural.contains(parts[3])) {
             String ref=parts[3];
+            if(parts.length==6&&action.equals("quality-followup")&&Set.of("start","observe","timeout").contains(parts[5])) {
+                requireRole(identity,"SUP");String operation=parts[5];method(exchange,operation.equals("observe")?"GET":"POST");
+                if(!operation.equals("observe"))body(exchange,Set.of());
+                if(operation.equals("start"))return ok(natural.qualityFollowupStart(ref));
+                if(operation.equals("timeout"))return ok(natural.qualityFollowupTimeout(ref));
+                Map<String,Object> observation=natural.qualityFollowupObserve(ref);
+                for(int i=0;i<20&&!Boolean.TRUE.equals(observation.get("terminal"));i++){
+                    try{Thread.sleep(250);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();break;}
+                    observation=natural.qualityFollowupObserve(ref);
+                }
+                return ok(observation);
+            }
             if(parts.length==5&&Set.of("context","observe","plan","finalize","cancel").contains(action)) {
                 requireRole(identity,Set.of("observe","cancel").contains(action)?"BOOTSTRAP":"SUP");
                 method(exchange,Set.of("context","observe").contains(action)?"GET":"POST");
                 JsonNode input=null;
-                if(!Set.of("context","observe").contains(action))input=body(exchange,action.equals("plan")?Set.of("action","intents","orderPk","orderNo","keyword","period","question"):Set.of());
+                if(!Set.of("context","observe").contains(action))input=body(exchange,action.equals("plan")?Set.of("action","intents","orderPk","orderNo","keyword","period","question","querySpec"):Set.of());
                 return ok(switch(action) {case "context"->natural.context(ref);case "observe"->natural.observe(ref);case "plan"->natural.plan(ref,input);case "cancel"->natural.cancel(ref);default->natural.finalizeRun(ref);});
             }
             if(parts.length==7&&action.equals("tasks")&&ROLES.contains(parts[5])&&Set.of("begin","complete").contains(parts[6])) {
                 String role=parts[5];requireRole(identity,role);method(exchange,"POST");
-                JsonNode input=body(exchange,parts[6].equals("complete")?Set.of("summary"):Set.of());
-                return ok(parts[6].equals("begin")?natural.begin(ref,role):natural.complete(ref,role,input));
+                JsonNode input=body(exchange,parts[6].equals("complete")?Set.of("summary","taskRef"):Set.of("taskRef"));
+                String taskRef=optionalTaskRef(input);
+                return ok(parts[6].equals("begin")?natural.begin(ref,role,taskRef):natural.complete(ref,role,taskRef,input));
             }
             throw fail(404,"NOT_FOUND");
         }
@@ -325,8 +345,9 @@ public final class Stage5RuntimeServer implements AutoCloseable {
     private JsonNode body(HttpExchange exchange, Set<String> allowed) throws IOException {
         String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
         if (contentType == null || !contentType.split(";",2)[0].trim().equalsIgnoreCase("application/json")) throw fail(415, "JSON_REQUIRED");
-        byte[] bytes = exchange.getRequestBody().readNBytes(32769);
-        if (bytes.length > 32768) throw fail(413, "BODY_TOO_LARGE");
+        int maximum=allowed.contains("querySpec")?65536:32768;
+        byte[] bytes = exchange.getRequestBody().readNBytes(maximum+1);
+        if (bytes.length > maximum) throw fail(413, "BODY_TOO_LARGE");
         JsonNode value;
         try { value = json.readTree(bytes); } catch (IOException invalid) { throw fail(400, "INVALID_REQUEST"); }
         if (value == null || !value.isObject()) throw fail(400, "INVALID_REQUEST");
@@ -345,6 +366,10 @@ public final class Stage5RuntimeServer implements AutoCloseable {
         return value.asText();
     }
     private static String optionalText(JsonNode input,String field,String fallback) { return input.has(field) ? requiredText(input,field) : fallback; }
+    private static String optionalTaskRef(JsonNode input){
+        if(!input.has("taskRef"))return null;String ref=requiredText(input,"taskRef");
+        if(!ref.matches("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"))throw fail(400,"INVALID_REQUEST");return ref;
+    }
     private static void method(HttpExchange exchange,String expected) { if (!exchange.getRequestMethod().equals(expected)) throw fail(405,"METHOD_NOT_ALLOWED"); }
     private static void requireRole(String actual,String expected) { if (!expected.equals(actual)) throw fail(403,"ROLE_FORBIDDEN"); }
     private static String queryRef(Run run,String kind) { return run.evidence.containsKey(kind) ? (String)run.evidence.get(kind).get("queryRef") : null; }

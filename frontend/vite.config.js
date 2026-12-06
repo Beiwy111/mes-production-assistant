@@ -26,6 +26,8 @@ const localServices = {
 
 export default defineConfig({
   plugins: [vue(), workflowCatalog(), localServices],
+  // NVL's official hierarchical SharedWorker imports this CommonJS dependency.
+  optimizeDeps: { include: ['bin-pack'] },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -36,12 +38,12 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api/assistant-workbench': {
-        target: 'http://127.0.0.1:18083',
+        target: process.env.VITE_ASSISTANT_PROXY_TARGET || 'http://127.0.0.1:18083',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, '')
       },
       '/api': {
-        target: 'http://localhost:8088',
+        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8088',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, '')
       }

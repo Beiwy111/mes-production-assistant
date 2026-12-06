@@ -34,8 +34,15 @@ public class QualityServiceImpl implements QualityService {
     @Autowired private WorkOrderMapper workOrderMapper;
     @Autowired private MesWorkflowService mesWorkflowService;
     @Autowired private InspectionRoundHistory history;
+    @Autowired(required=false) private com.upc.computer.training.events.TrainingEvents trainingEvents;
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private void publishInspectionChange(QualityInspection inspection){
+        if(trainingEvents==null)return;
+        String number=Objects.toString(inspection.getInspectionNo(),"QI:"+inspection.getInspectionId());
+        trainingEvents.notice("quality.inspection.changed",number,"QC","","质检状态更新 "+number,"检验状态已更新为："+inspection.getInspectionStatus(),"/quality/fp/inspection","quality",Map.of("inspectionNo",number,"status",inspection.getInspectionStatus()));
+    }
 
     // ── CRUD ──────────────────────────────────────────────────
     @Override public ArrayList<QualityInspection> inspectionList() { return inspectionMapper.inspectionList(); }
@@ -71,15 +78,17 @@ public class QualityServiceImpl implements QualityService {
     @Override public void deleteNonconforming(Long id)                    { nonconformingMapper.deleteNonconforming(id); }
 
     // ── 视图查询 ──────────────────────────────────────────────
-    @Override
+    @Override @Transactional(readOnly=true)
     public List<Map<String, Object>> listInspectionViews() {
         List<Map<String, Object>> list = inspectionMapper.listInspectionViews();
         suppressSupersededPendingViews(list);
+        Map<String,Integer> quantities=mesWorkflowService.inspectionSubmitQuantities(list.stream().map(row->str(row,"inspectionNo")).toList());
+        Map<Long,Material> materials=new HashMap<>();Map<Long,WorkOrder> workOrders=new HashMap<>();
         list.forEach(row -> {
             enrichInspection(row);
-            enrichMaterial(row);
-            enrichWorkOrder(row);
-            enrichSubmitQty(row);
+            enrichMaterial(row,materials);
+            enrichWorkOrder(row,workOrders);
+            enrichSubmitQty(row,quantities);
         });
         return list;
     }
@@ -318,6 +327,7 @@ public class QualityServiceImpl implements QualityService {
         history.append(id, decision, operator);
         closeSupersededPendingInspections(i);
         mesWorkflowService.afterInspectionPassed(i, operator, "quality");
+        publishInspectionChange(i);
         return i;
     }
 
@@ -341,6 +351,7 @@ public class QualityServiceImpl implements QualityService {
         inspectionMapper.updateInspection(i);
         history.append(id, decision, operator);
         ensureNonconformingRegistered(i, defectType, defectReason, defectQty, severity, operator);
+        publishInspectionChange(i);
         return i;
     }
 
@@ -355,6 +366,7 @@ public class QualityServiceImpl implements QualityService {
         i.setRemark(reason); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(id, Event.RECHECK_REQUESTED, operator);
+        publishInspectionChange(i);
         return i;
     }
 
@@ -373,6 +385,7 @@ public class QualityServiceImpl implements QualityService {
         closeSupersededPendingInspections(i);
         completeNonconformingForInspection(i.getInspectionId(), "REWORK", remark);
         mesWorkflowService.afterInspectionPassed(i, operator, "quality");
+        publishInspectionChange(i);
         return i;
     }
 
@@ -388,6 +401,7 @@ public class QualityServiceImpl implements QualityService {
         history.append(id, Event.RECHECK_FAILED, operator);
         completeNonconformingForInspection(i.getInspectionId(), "SCRAP", remark);
         ensureNonconformingRegistered(i, defectType, defectReason, qty, severity, operator);
+        publishInspectionChange(i);
         return i;
     }
 
@@ -398,6 +412,7 @@ public class QualityServiceImpl implements QualityService {
         i.setInspectionStatus("CLOSED"); i.setRemark(remark); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(id, Event.CLOSED, operator);
+        publishInspectionChange(i);
         return i;
     }
 
@@ -647,10 +662,15 @@ public class QualityServiceImpl implements QualityService {
     }
 
     private void enrichMaterial(Map<String, Object> row) {
+        enrichMaterial(row,null);
+    }
+    private void enrichMaterial(Map<String, Object> row,Map<Long,Material> memo) {
         Object matId = row.get("materialId");
         if (matId == null) return;
         try {
-            Material mat = materialMapper.getMaterialById(Long.parseLong(matId.toString()));
+            long key=Long.parseLong(matId.toString());Material mat;
+            if(memo==null)mat=materialMapper.getMaterialById(key);
+            else{if(!memo.containsKey(key))memo.put(key,materialMapper.getMaterialById(key));mat=memo.get(key);}
             if (mat != null) {
                 row.put("materialName", mat.getMaterialName());
                 row.put("materialCode", mat.getMaterialCode());
@@ -662,8 +682,11 @@ public class QualityServiceImpl implements QualityService {
 
     /** 操作员提交质检时的本批数量（Redis submitQty），用于待检列表展示 */
     private void enrichSubmitQty(Map<String, Object> row) {
+        enrichSubmitQty(row,null);
+    }
+    private void enrichSubmitQty(Map<String, Object> row,Map<String,Integer> quantities) {
         String inspectionNo = str(row, "inspectionNo");
-        int submitQty = mesWorkflowService.inspectionSubmitQty(inspectionNo);
+        int submitQty = quantities==null?mesWorkflowService.inspectionSubmitQty(inspectionNo):quantities.getOrDefault(inspectionNo,0);
         int sample = intVal(row.get("sampleQuantity"));
         int lot = submitQty > 0 ? submitQty : sample;
         row.put("submitQty", lot);
@@ -671,10 +694,15 @@ public class QualityServiceImpl implements QualityService {
     }
 
     private void enrichWorkOrder(Map<String, Object> row) {
+        enrichWorkOrder(row,null);
+    }
+    private void enrichWorkOrder(Map<String, Object> row,Map<Long,WorkOrder> memo) {
         Object woId = row.get("workOrderId");
         if (woId == null) return;
         try {
-            WorkOrder wo = workOrderMapper.getWorkOrderById(Long.parseLong(woId.toString()));
+            long key=Long.parseLong(woId.toString());WorkOrder wo;
+            if(memo==null)wo=workOrderMapper.getWorkOrderById(key);
+            else{if(!memo.containsKey(key))memo.put(key,workOrderMapper.getWorkOrderById(key));wo=memo.get(key);}
             if (wo != null) row.put("workOrderNo", wo.getWorkOrderNo());
         } catch (NumberFormatException ignored) {
             // skip

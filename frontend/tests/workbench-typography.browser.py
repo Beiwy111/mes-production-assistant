@@ -3,7 +3,7 @@ import json, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out=Path('docs/ui-verification/typography');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/typography');out.mkdir(parents=True,exist_ok=True)
 mode=sys.argv[1] if len(sys.argv)>1 else 'before'
 report={'mode':mode,'errors':[],'consoleErrors':[],'fontsRequested':[],'samples':{}}
 with sync_playwright() as p:

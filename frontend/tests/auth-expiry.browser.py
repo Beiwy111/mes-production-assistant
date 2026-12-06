@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/auth-expiry');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/auth-expiry');out.mkdir(parents=True,exist_ok=True)
 with sync_playwright() as p:
  browser=p.chromium.launch(channel='chrome',headless=True)
  context=browser.new_context(viewport={'width':1440,'height':900})

@@ -22,7 +22,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-/** The private shared dataset is administered with a current MES session. The browser never sees the writer credential. */
+/** Each active MES session operates only on its owner's documents. */
 @RestController
 @RequestMapping("/assistant-v2/knowledge/ingestion")
 public class WorkbenchIngestionController {
@@ -38,12 +38,7 @@ public class WorkbenchIngestionController {
         this.auth = auth;
     }
 
-    private void requireAdmin(String authorization) {
-        var token = jwt.extractTokenFromHeader(authorization);
-        var session = token != null && jwt.validateToken(token) ? auth.getLoginSession(token) : null;
-        if (session == null) throw new BusinessException(401, "请登录后查看入库资料。");
-        if (!"ADMIN".equalsIgnoreCase(session.getRoleCode())) throw new BusinessException(403, "此资料库仅向管理员开放。");
-    }
+    private long owner(String authorization) {return KnowledgeSession.owner(jwt,auth,authorization);}
 
     private String credential() {
         String key = System.getenv("MES_KNOWLEDGE_INGESTION_API_KEY");
@@ -66,10 +61,10 @@ public class WorkbenchIngestionController {
         return "/jobs/" + id;
     }
 
-    private byte[] call(String method, String path, Object body) {
+    private byte[] call(long owner, String method, String path, Object body) {
         try {
             var builder = HttpRequest.newBuilder(URI.create(ENDPOINT + path)).timeout(Duration.ofSeconds(45))
-                    .header("Authorization", "Bearer " + credential());
+                    .header("Authorization", "Bearer " + credential()).header("X-Knowledge-Owner",Long.toString(owner));
             var content = HttpRequest.BodyPublishers.noBody();
             if (body != null) {
                 content = HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body));
@@ -92,73 +87,73 @@ public class WorkbenchIngestionController {
         }
     }
 
-    private Result<JsonNode> result(String method, String path, Object body) {
-        try { return Result.success(json.readTree(call(method, path, body))); }
+    private Result<JsonNode> result(long owner, String method, String path, Object body) {
+        try { return Result.success(json.readTree(call(owner, method, path, body))); }
         catch (IOException e) { throw new BusinessException(502, "知识服务返回的数据无法读取。"); }
     }
 
     @GetMapping("/jobs")
     public Result<JsonNode> list(@RequestHeader(value="Authorization", required=false) String authorization) {
-        requireAdmin(authorization);
-        return result("GET", "/jobs", null);
+        return result(owner(authorization),"GET", "/jobs", null);
+    }
+
+    @GetMapping("/library")
+    public Result<JsonNode> library(@RequestHeader(value="Authorization", required=false) String authorization) {
+        return result(owner(authorization),"GET","/library",null);
     }
 
     @PostMapping(value="/jobs", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
     public Result<JsonNode> upload(@RequestHeader(value="Authorization", required=false) String authorization,
                                    @RequestParam MultipartFile file) throws IOException {
-        requireAdmin(authorization);
+        long owner=owner(authorization);
         if (file.isEmpty() || file.getSize() > 10L * 1024 * 1024)
             throw new BusinessException(400, "请选择非空文件，每份资料最多 10 MiB。");
         String name = file.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 200 || name.matches("(?s).*[\\p{Cntrl}/\\\\].*"))
             throw new BusinessException(400, "文件名无效。");
-        return result("POST", "/jobs", Map.of("filename", name, "content_base64", Base64.getEncoder().encodeToString(file.getBytes())));
+        return result(owner,"POST", "/jobs", Map.of("filename", name, "content_base64", Base64.getEncoder().encodeToString(file.getBytes())));
     }
 
     @GetMapping("/jobs/{id}")
     public Result<JsonNode> details(@RequestHeader(value="Authorization", required=false) String authorization, @PathVariable String id) {
-        requireAdmin(authorization);
-        return result("GET", jobPath(id), null);
+        return result(owner(authorization),"GET", jobPath(id), null);
     }
 
     @PostMapping("/jobs/{id}/retry")
     public Result<JsonNode> retry(@RequestHeader(value="Authorization", required=false) String authorization, @PathVariable String id) {
-        requireAdmin(authorization);
-        return result("POST", jobPath(id) + "/retry", null);
+        return result(owner(authorization),"POST", jobPath(id) + "/retry", null);
     }
 
     @DeleteMapping("/jobs/{id}")
     public Result<JsonNode> remove(@RequestHeader(value="Authorization", required=false) String authorization, @PathVariable String id) {
-        requireAdmin(authorization);
-        return result("DELETE", jobPath(id), null);
+        return result(owner(authorization),"DELETE", jobPath(id), null);
     }
 
     @DeleteMapping("/jobs/{id}/document")
     public Result<JsonNode> removePublishedDocument(@RequestHeader(value="Authorization", required=false) String authorization,
                                                      @PathVariable String id) {
-        requireAdmin(authorization);
-        return result("DELETE", jobPath(id) + "/document", null);
+        return result(owner(authorization),"DELETE", jobPath(id) + "/document", null);
     }
 
     @GetMapping("/jobs/{id}/source")
     public ResponseEntity<byte[]> source(@RequestHeader(value="Authorization", required=false) String authorization, @PathVariable String id) {
-        requireAdmin(authorization);
+        long owner=owner(authorization);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment").header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .header("X-Content-Type-Options", "nosniff").body(call("GET", jobPath(id) + "/source", null));
+                .header("X-Content-Type-Options", "nosniff").body(call(owner,"GET", jobPath(id) + "/source", null));
     }
 
     public record Search(String query, String jobId, Integer top_k) {}
 
     @PostMapping("/search")
     public Result<JsonNode> search(@RequestHeader(value="Authorization", required=false) String authorization, @RequestBody Search request) {
-        requireAdmin(authorization);
+        long owner=owner(authorization);
         if (request == null || request.query() == null || request.query().isBlank() || request.query().length() > 200)
             throw new BusinessException(400, "请输入 1 至 200 字的检索词。");
         if (request.jobId() != null) jobPath(request.jobId());
         int count = request.top_k() == null ? 6 : request.top_k();
         if (count < 1 || count > 8) throw new BusinessException(400, "单次检索可返回 1 至 8 个片段。");
-        return result("POST", "/search", request.jobId() == null ? Map.of("query",request.query(),"top_k",count)
+        return result(owner,"POST", "/search", request.jobId() == null ? Map.of("query",request.query(),"top_k",count)
                 : Map.of("query",request.query(),"top_k",count,"jobId",request.jobId()));
     }
 }

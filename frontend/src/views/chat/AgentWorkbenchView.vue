@@ -15,7 +15,15 @@ import {
 } from 'lucide-vue-next'
 import { useUserStore } from '@/stores/user'
 import ChatDetectionFrame from '@/components/assistant/ChatDetectionFrame.vue'
+import ChatUserImages from '@/components/assistant/ChatUserImages.vue'
+import { saveChatImages, pruneChatImages } from '@/utils/chatImages'
 import DisplayMark from '@/components/assistant/DisplayMark.vue'
+import AICore from '@/components/assistant/effects/AICore.vue'
+import SceneTransition from '@/components/assistant/effects/SceneTransition.vue'
+import AuroraBackground from '@/components/assistant/effects/AuroraBackground.vue'
+import VisualSurface from '@/components/assistant/effects/VisualSurface.vue'
+import { vSpotlight } from '@/components/assistant/effects/spotlight'
+import { corePhase } from '@/utils/workbenchVisualState'
 import { PencilLine, RotateCcw, GitBranch, Share2 } from 'lucide-vue-next'
 import AgentInspector from '@/components/assistant/AgentInspector.vue'
 import AnswerEvidence from '@/components/assistant/AnswerEvidence.vue'
@@ -23,7 +31,7 @@ import KnowledgeSources from '@/components/assistant/KnowledgeSources.vue'
 import ExperienceEvidence from '@/components/assistant/ExperienceEvidence.vue'
 import VisionImageEvidence from '@/components/assistant/VisionImageEvidence.vue'
 import { inspectionImageRecords } from '@/utils/workbenchEvidence'
-import { canExportResult, resultCsv } from '@/utils/knowledgeSources'
+import { canExportResult, resultCsv, knowledgeSources } from '@/utils/knowledgeSources'
 import WorkbenchMarkdown from '@/components/assistant/WorkbenchMarkdown.vue'
 import {
   workbenchStatus,
@@ -31,7 +39,6 @@ import {
   workbenchRun,
 } from '@/api/agentWorkbench'
 import {
-  AGENTS,
   buildNaturalRequest,
   legacyMessageContext,
   uniqueId,
@@ -49,10 +56,8 @@ import ProductionOperationCard from '@/components/assistant/ProductionOperationC
 import ProductionCalculationFlow from '@/components/assistant/ProductionCalculationFlow.vue'
 import AgentCollaborationStream from '@/components/assistant/AgentCollaborationStream.vue'
 import WorkbenchComposer from '@/components/assistant/WorkbenchComposer.vue'
-import WorkbenchModeSelector from '@/components/assistant/WorkbenchModeSelector.vue'
-import { modelChatStatus, modelChatTurn } from '@/api/workbenchModels'
-import { isDirectSource, modelHistory, needsModelOrderTurn } from '@/utils/workbenchModes'
 import { precedingWorkRun, imageFollowup, comparePhoto } from '@/utils/imageConversation'
+import { compressImageForYolo } from '@/utils/visionImage'
 import { prefersReadOnlyQuery, entryContext, productionPreviewContext, productionPreviewIntent } from '@/utils/workbenchRouting'
 
 function exportResult(message) {
@@ -71,19 +76,23 @@ function toggleHistory() {
 }
 const attachmentInput = ref(null)
 const attachmentNotice = ref('')
-// Annotated photos are session-memory only; chat history stores text.
+// Annotated previews stay in memory; original attachments have separate local storage.
 const imagePreviews = new WeakMap()
-const pendingImage = ref(null)
-const pendingThumbnail = ref('')
-watch(pendingImage, (file, _, cleanup) => {
-  pendingThumbnail.value = ''
-  if (!file) return
-  const url = URL.createObjectURL(file)
-  pendingThumbnail.value = url
-  cleanup(() => URL.revokeObjectURL(url))
-})
-const imageMode = ref('auto')
-function clearImage() { pendingImage.value = null; imageMode.value = 'auto' }
+const pendingImages = ref([])
+const pendingImage = computed(() => pendingImages.value[0]?.file || null)
+function addImage(file) {
+  pendingImages.value.push({ id: uniqueId(), file, url: URL.createObjectURL(file) })
+}
+function removeImage(id) {
+  const image = pendingImages.value.find(item => item.id === id)
+  if (!image) return
+  URL.revokeObjectURL(image.url)
+  pendingImages.value = pendingImages.value.filter(item => item.id !== id)
+}
+function clearImage() {
+  pendingImages.value.forEach(image => URL.revokeObjectURL(image.url))
+  pendingImages.value = []
+}
 const sessions = ref([]),
   activeId = ref(null),
   search = ref(''),
@@ -103,18 +112,10 @@ let pendingHistory = null
 let lastAuthorizationStamp = null
 const orderConnection = ref(null)
 const proposalSessions = new WeakMap()
-const productionAllowed = computed(() => ['ADMIN', 'ORDER', 'PLANNER', 'MANAGER', 'OPERATOR'].includes(user.userInfo?.roleCode))
-const modelConnection = ref(null)
-const modelError = ref('')
-const source = ref('WORKFLOW')
-const rag = ref(false)
-const direct = computed(() => isDirectSource(source.value))
-let explicitlySelected = false
-let statusRequest = 0
+const productionAllowed = computed(() => ['ADMIN', 'ORDER', 'PLANNER', 'MANAGER', 'OPERATOR', 'WAREHOUSE'].includes(user.userInfo?.roleCode))
 const followTail = ref(true)
 const orderAllowed = computed(() => ['ADMIN', 'ORDER', 'CUSTOMER'].includes(user.userInfo?.roleCode))
 const orderReady = computed(() => orderAllowed.value && orderConnection.value?.available === true)
-const readDomains = computed(() => (direct.value ? modelConnection.value : connection.value)?.capabilities?.domains)
 const admin = computed(() => user.userInfo?.roleCode === 'ADMIN')
 const active = computed(() =>
   sessions.value.find((s) => s.id === activeId.value),
@@ -132,23 +133,28 @@ watch(() => messages.value.length > 0, async (hasMessages, hadMessages) => {
   ], { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' })
 })
 const inspectedMessage = computed(() => messages.value.findLast((message) => message.role === 'assistant') || null)
+const visualPhase = computed(() => corePhase(inspectedMessage.value, busy.value, input.value))
 function attachTextFile(event) {
-  const file = event.target.files?.[0]
+  const files = Array.from(event.target.files || [])
   event.target.value = ''
-  if (file) return attachFile(file)
+  return attachFiles(files)
 }
 function pasteFiles(files) {
   if (busy.value) { ElMessage.warning('请等当前回答结束后再粘贴附件。'); return }
-  if (files.length > 1) { ElMessage.warning('请一次粘贴一个附件。'); return }
-  if (files.length) return attachFile(files[0])
+  return attachFiles(files)
+}
+async function attachFiles(files) {
+  const sessionId = activeId.value, token = user.token
+  for (const file of files) {
+    if (disposed || busy.value || token !== user.token || sessionId !== activeId.value) return
+    await attachFile(file)
+  }
 }
 async function attachFile(file) {
   if (busy.value) return
   if (/^image\/(png|jpeg)$/i.test(file.type) || /\.(png|jpe?g)$/i.test(file.name)) {
-    if (direct.value) { ElMessage.warning('图片分析请使用业务工作流。'); return }
     if (file.size > 6 * 1024 * 1024) { ElMessage.warning('请选择 6 MB 内的图片。'); return }
-    pendingImage.value = file
-    imageMode.value = 'auto'
+    addImage(file)
     composer.value?.focus()
     return
   }
@@ -175,27 +181,22 @@ const visibleSessions = computed(() =>
 )
 const queryReady = computed(() => (admin.value || Array.isArray(connection.value?.capabilities?.domains)) && connection.value?.configured === true && connection.value?.naturalLanguage === true)
 const entryAvailable = computed(() => connection.value?.directChat === true || connection.value?.productionActions === true)
-const modelConfigured = computed(() => Boolean(source.value === 'LOCAL' ? modelConnection.value?.localConfigured : modelConnection.value?.apiConfigured))
-const ready = computed(() => direct.value
-  ? modelConfigured.value && (!rag.value || modelConnection.value?.ragConfigured === true)
-  : orderReady.value || queryReady.value || entryAvailable.value)
+const ready = computed(() => orderReady.value || queryReady.value || entryAvailable.value)
 const needsUpgrade = computed(() => connection.value != null && connection.value.naturalLanguage !== true)
-const BusinessActions = defineAsyncComponent(() => import('./ChatHomeView.vue'))
-const businessToolsOpen = ref(false)
 const graphWindow = ref('')
+const graphCitation = ref(null)
+function locateKnowledge(message,ref){
+  if(!knowledgeSources(message).some(source=>source.ref===ref))return
+  graphCitation.value={message,nodeId:'chunk:'+ref};graphWindow.value='knowledge'
+}
+watch(graphWindow,value=>{if(!value)graphCitation.value=null})
 const WorkbenchGraphWindow = defineAsyncComponent(() => import('@/components/assistant/WorkbenchGraphWindow.vue'))
 watch([activeId, () => user.token], () => { graphWindow.value = '' })
-const canSend = computed(() => !busy.value && (ready.value || (!direct.value && user.token && productionAllowed.value &&
+const canSend = computed(() => !busy.value && (ready.value || (user.token && productionAllowed.value &&
   productionPreviewIntent(input.value, messages.value.at(-1)))) && (input.value.trim().length > 0 || Boolean(pendingImage.value)))
-const statusText = computed(() => checking.value ? '正在连接' : direct.value ? (ready.value ? '已配置' : '未就绪') :
-  ready.value ? '已连接' : needsUpgrade.value ? '服务待升级' : '服务未连接')
+const statusText = computed(() => checking.value ? '正在连接' : ready.value ? '已连接' : needsUpgrade.value ? '服务待升级' : '服务未连接')
 const statusHint = computed(() => {
   if (ready.value) return ''
-  if (direct.value) {
-    if (modelError.value) return modelError.value
-    if (!modelConfigured.value) return source.value === 'LOCAL' ? '请在 MES 后端配置本地模型地址和模型名称。' : '请在 MES 后端配置 API 模型和密钥。'
-    if (rag.value) return 'RAG 已开启，请配置知识服务或关闭 RAG 后发送。'
-  }
   if (needsUpgrade.value) return '当前协作服务尚未升级为自然语言查询，请联系维护人员升级后重新连接。'
   return connectionError.value || '订单服务尚未连接，请稍后重新连接。'
 })
@@ -212,13 +213,13 @@ const productionExample = computed(() => {
   return productionExamples[role]
 })
 const introductory = computed(() => [
-  ...(orderAllowed.value ? [{ title: '创建订单', icon: ClipboardPlus, description: '产品选型与订单草稿', prompt: '我想下单，请帮我选择产品并填写订单信息。' }] : []),
-  ...(!direct.value && productionExample.value ? [{ ...productionExample.value, icon: Factory }] : []),
-  ...((admin.value || queryReady.value || (direct.value && Array.isArray(readDomains.value))) ? [
-    { title: '查库存', icon: PackageSearch, description: '物料、仓库与可用数量', prompt: '帮我查一下当前库存，列出需要关注的物料。' },
-    { title: '看生产进度', icon: Factory, description: '工单进展与生产状态', prompt: '帮我看看当前生产进度，哪些工单需要关注？' },
-    { title: '分析质量问题', icon: ScanLine, description: '检验结果与缺陷依据', prompt: '查询质检情况，列出检验记录并概括主要质量问题。' },
-  ].filter(item => { const domain = ({ 查库存: 'INVENTORY', 看生产进度: 'PRODUCTION', 分析质量问题: 'QUALITY' })[item.title]; return readDomains.value?.includes(domain) ?? admin.value }) : []),
+  ...(orderAllowed.value ? [{ visual: 'order', title: '创建订单', icon: ClipboardPlus, description: '产品选型与订单草稿', prompt: '我想下单，请帮我选择产品并填写订单信息。' }] : []),
+  ...(productionExample.value ? [{ ...productionExample.value, visual: 'production', icon: Factory }] : []),
+  ...((admin.value || queryReady.value) ? [
+    { visual: 'inventory', title: '查库存', icon: PackageSearch, description: '物料、仓库与可用数量', prompt: '帮我查一下当前库存，列出需要关注的物料。' },
+    { visual: 'production', title: '看生产进度', icon: Factory, description: '工单进展与生产状态', prompt: '帮我看看当前生产进度，哪些工单需要关注？' },
+    { visual: 'quality', title: '分析质量问题', icon: ScanLine, description: '检验结果与缺陷依据', prompt: '查询质检情况，列出检验记录并概括主要质量问题。' },
+  ].filter(item => { const domain = ({ 查库存: 'INVENTORY', 看生产进度: 'PRODUCTION', 分析质量问题: 'QUALITY' })[item.title]; return connection.value?.capabilities?.domains?.includes(domain) ?? admin.value }) : []),
 ])
 
 function persist() {
@@ -226,26 +227,11 @@ function persist() {
   if (!key) return
   try {
     // Keep history small; authorization tokens never enter this store.
-    localStorage.setItem(key, serializeWorkbenchSessions(sessions.value))
+    const saved = serializeWorkbenchSessions(sessions.value)
+    localStorage.setItem(key, saved)
+    pruneChatImages(owner, JSON.parse(saved)).catch(() => {})
   } catch {
     /* Quota limits do not interrupt a running answer. */
-  }
-}
-function setMode(nextSource, nextRag = rag.value) {
-  if (busy.value || !(nextSource === 'WORKFLOW' || isDirectSource(nextSource))) return
-  if (pendingImage.value && isDirectSource(nextSource)) { ElMessage.warning('发送或移除图片后可切换模型。'); return }
-  if (nextSource !== source.value && active.value?.messages.some(m => m.orderFlow?.orderDraft?.id)) {
-    const unsent = input.value
-    newSession()
-    input.value = unsent
-  }
-  source.value = nextSource
-  rag.value = nextRag === true
-  explicitlySelected = true
-  if (active.value) {
-    active.value.modelSource = nextSource
-    active.value.ragEnabled = rag.value
-    persist()
   }
 }
 function stop() {
@@ -256,8 +242,6 @@ function stop() {
     activeMessage.orderFlow.pending = ''
     activeMessage.orderFlow.needsRecovery = true
     interruptMessage(activeMessage, 'INTERRUPTED', '已停止等待；请刷新草稿状态，未自动重新提交。')
-  } else if (activeMessage?.modelSource && isDirectSource(activeMessage.modelSource)) {
-    interruptMessage(activeMessage, 'CANCELLED', '已停止等待本轮模型回复。')
   } else if (activeMessage)
     interruptMessage(
       activeMessage,
@@ -268,34 +252,28 @@ function stop() {
 }
 async function checkConnection() {
   const token = user.token
-  const sequence = ++statusRequest
   checking.value = true
   connectionError.value = ''
-  const [orderResult, queryResult, modelResult] = await Promise.allSettled([
+  const [orderResult, queryResult] = await Promise.allSettled([
     orderAllowed.value ? orderStatus(token) : Promise.resolve(null),
     workbenchStatus(token),
-    modelChatStatus(token),
   ])
-  if (disposed || token !== user.token || sequence !== statusRequest) return
+  if (disposed || token !== user.token) return
   orderConnection.value = orderResult.status === 'fulfilled' ? orderResult.value : null
   connection.value = queryResult.status === 'fulfilled' ? queryResult.value : null
-  modelConnection.value = modelResult.status === 'fulfilled' ? modelResult.value : null
-  modelError.value = modelResult.status === 'rejected' ? '无法获取模型配置，请确认 MES 后端已更新并启动。' : ''
-  if (!explicitlySelected && !active.value && !queryReady.value && !connection.value?.directChat && modelConnection.value &&
-      (!orderReady.value || modelConnection.value.apiConfigured || modelConnection.value.localConfigured)) {
-    source.value = !modelConnection.value.apiConfigured && modelConnection.value.localConfigured ? 'LOCAL' : 'API'
-  }
-  if ([queryResult, modelResult].some(result => result.status === 'rejected' && [401, 403].includes(result.reason?.code))) {
+  if (queryResult.status === 'rejected' && [401, 403].includes(queryResult.reason?.code)) {
     stop(); sessions.value = []; activeId.value = null; pendingHistory = null
+    pruneChatImages(user.userInfo?.userId, []).catch(() => {})
     try { localStorage.removeItem(historyKey(user.userInfo?.userId)) } catch { /* In-memory history is already cleared. */ }
   }
-  const stamp = connection.value?.authorizationStamp || modelConnection.value?.authorizationStamp
+  const stamp = connection.value?.authorizationStamp
   if (typeof stamp === 'string') {
     const cacheKey = historyKey(user.userInfo?.userId), stampKey = `${cacheKey}:authorization`
     let stored = lastAuthorizationStamp
     try { stored ||= localStorage.getItem(stampKey) } catch { /* Storage may be disabled. */ }
     if ((stored && stored !== stamp) || (!stored && !admin.value && pendingHistory)) {
       stop(); sessions.value = []; activeId.value = null; input.value = ''
+      pruneChatImages(user.userInfo?.userId, []).catch(() => {})
       try { localStorage.removeItem(cacheKey) } catch { /* Clear the in-memory copy regardless. */ }
     } else if (pendingHistory) {
       try { sessions.value = restoreSessions(pendingHistory) } catch { sessions.value = [] }
@@ -314,12 +292,6 @@ watch(
     stop()
     clearImage()
     owner = id
-    statusRequest++
-    explicitlySelected = false
-    source.value = 'WORKFLOW'
-    rag.value = false
-    modelConnection.value = null
-    modelError.value = ''
     activeId.value = null
     input.value = ''
     connection.value = null
@@ -339,6 +311,7 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   stop()
+  clearImage()
 })
 
 function newSession() {
@@ -357,9 +330,6 @@ function selectSession(session) {
   if (busy.value) stop()
   followTail.value = true
   activeId.value = session.id
-  source.value = isDirectSource(session.modelSource) ? session.modelSource : 'WORKFLOW'
-  rag.value = session.ragEnabled === true
-  explicitlySelected = true
   input.value = ''
   recoverSessionOrders(session)
   showHistory.value = false
@@ -409,7 +379,7 @@ function trackScroll() {
   if (el) followTail.value = el.scrollHeight - el.scrollTop - el.clientHeight < 100
 }
 function canRegenerate(message) {
-  return !direct.value && !message.modelSource && message === messages.value.at(-1) && message.status === 'COMPLETED' &&
+  return message === messages.value.at(-1) && message.status === 'COMPLETED' &&
     !busy.value && !input.value && !pendingImage.value && !message.imageQuestion &&
     !message.orderMessage && !message.orderFlow && !message.productionFlow && !message.evidenceInvalidated &&
     messages.value.at(-2)?.role === 'user' && !messages.value.at(-2)?.orderMessage &&
@@ -417,24 +387,20 @@ function canRegenerate(message) {
 }
 async function send(replay = null, supplement = null) {
   if (supplement ? busy.value : replay ? !canRegenerate(replay) : !canSend.value) return
-  const imageFile = pendingImage.value, photoMode = imageMode.value
+  const imageFiles = pendingImages.value.map(image => image.file)
+  const imageFile = imageFiles[0]
+  let imageIndex = 0
   const typed = supplement?.description || (replay ? messages.value.at(-2).text : input.value.trim())
-  const text = typed || (photoMode === 'screen' ? '检测这张屏幕照片上的划痕' : '这张图片里有什么？'),
+  const text = typed || (imageFiles.length > 1 ? '请分别分析这些图片。' : '这张图片里有什么？'),
     token = user.token,
     capturedOwner = owner
   let session = active.value
-  const mode = direct.value ? { modelSource: source.value, ragEnabled: rag.value } : null
-  const history = mode ? modelHistory(session?.messages || [], mode) : []
-  const directOrder = mode && orderAllowed.value && needsModelOrderTurn(text, session?.messages || []) &&
-    !prefersReadOnlyQuery(text, { canQuery: true })
   if (!session) {
     const id = uniqueId()
     sessions.value.unshift({
       id,
       title: text.slice(0, 25),
       profile: 'AUTO',
-      modelSource: source.value,
-      ragEnabled: rag.value,
       updatedAt: Date.now(),
       messages: [],
     })
@@ -444,19 +410,19 @@ async function send(replay = null, supplement = null) {
   }
   const previousMessages = replay ? session.messages.slice(0, -2) : session.messages.slice()
   const previous = previousMessages.at(-1)
-  if (!mode && !imageFile && !replay && previous?.productionFlow?.status === 'PENDING' &&
+  if (!imageFile && !replay && previous?.productionFlow?.status === 'PENDING' &&
       /^(?:好[的啊]?|嗯|是的?|行|可以|确认(?:执行)?|同意|确定|执行|取消|跳过|不执行|ok)[\s!！。]*$/i.test(text)) {
     previous.error = '请核对方案，在卡片上选择确认执行或取消。'
     input.value = ''
     followScroll(true)
     return
   }
-  const photoTurn = mode || imageFile || replay ? null : imageFollowup(previousMessages, text)
+  const photoTurn = imageFile || replay ? null : imageFollowup(previousMessages, text)
   const previousTask = previousMessages.findLast(item => item.productionFlow)
-  let needsProductionPreview = !!supplement || (!mode && !replay && !imageFile && !photoTurn && productionAllowed.value && productionPreviewIntent(text, previousTask || previous))
+  let needsProductionPreview = !!supplement || (!replay && !imageFile && !photoTurn && productionAllowed.value && productionPreviewIntent(text, previousTask || previous))
   // Explicit production requests already have a safe preview destination. Do not let
   // the general classifier turn them into order intake or a conversational answer.
-  const classify = !mode && !needsProductionPreview && !supplement && !imageFile && !photoTurn && (!replay || replay.directChat) && entryAvailable.value
+  const classify = !needsProductionPreview && !supplement && !imageFile && !photoTurn && (!replay || replay.directChat) && entryAvailable.value
   const context = classify ? entryContext(previousMessages) : null
   const workAnchor = imageFile ? precedingWorkRun(session.messages) : null
   session.updatedAt = Date.now()
@@ -465,14 +431,16 @@ async function send(replay = null, supplement = null) {
     role: 'user',
     text,
     profile: 'AUTO',
-    orderMessage: mode ? Boolean(directOrder) : orderReady.value,
-    ...mode,
+    orderMessage: orderReady.value,
+    ...(imageFiles.length ? { images: imageFiles.map(file => ({ id: uniqueId(), name: file.name, type: file.type, size: file.size })) } : {}),
   })
+  const userMessage = session.messages.at(-1)
+  const savingImages = imageFiles.length ? saveChatImages(capturedOwner, session.id,
+    userMessage.images.map((image, index) => ({ ...image, file: imageFiles[index] }))) : null
   session.messages.push(createAssistantMessage())
-  const message = session.messages.at(-1)
+  let message = session.messages.at(-1)
   message.conversationId = session.id
-  if (mode) Object.assign(message, mode)
-  let needsOrderIntake = !needsProductionPreview && !replay && !imageFile && !photoTurn && orderReady.value && (mode ? directOrder : !prefersReadOnlyQuery(text, { canQuery: queryReady.value }))
+  let needsOrderIntake = !needsProductionPreview && !replay && !imageFile && !photoTurn && orderReady.value && !prefersReadOnlyQuery(text, { canQuery: queryReady.value })
   if (!classify && !needsOrderIntake) session.messages.at(-2).orderMessage = false
   if (!classify && needsOrderIntake) message.orderFlow = { steps: [], classifying: true }
   activeMessage = message
@@ -481,10 +449,17 @@ async function send(replay = null, supplement = null) {
   if (!supplement) input.value = ''
   busy.value = true
   controller = new AbortController()
+  const sendController = controller
   persist()
   followScroll(true)
   try {
-    if (directOrder && !orderReady.value) throw new Error('订单草稿服务尚未就绪，请先完成下单模块初始化。')
+    if (savingImages) {
+      const saved = await savingImages
+      if (disposed || owner !== capturedOwner || token !== user.token || activeId.value !== session.id) return
+      if (!saved) userMessage.imageStorageError = '图片仅在当前页面可用，浏览器未能保存，请勿关闭页面。'
+      persist()
+      if (sendController.signal.aborted) return
+    }
     if (classify) {
       message.routing = true
       const { route } = await chatEntry(token, { text, ...context }, {
@@ -543,28 +518,44 @@ async function send(replay = null, supplement = null) {
       return
     }
     if (imageFile) {
-      const body = new FormData()
-      body.append('file', imageFile)
-      body.append('mode', photoMode)
-      body.append('sessionId', session.id)
-      if (workAnchor) body.append('workRun', workAnchor)
-      body.append('question', text)
-      const response = await fetch('/api/assistant-v2/images/ask', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token }, body, signal: controller.signal,
-      })
-      const result = await response.json().catch(() => null)
-      if (!response.ok || result?.code !== 200 || !result?.data?.answer)
-        throw new Error(result?.message || '图片问答服务暂不可用，请确认后端已加载图片接口。')
-      if (capturedOwner !== owner || token !== user.token || disposed || message.status !== 'RUNNING') return
-      if (typeof result.data.annotatedImage === 'string' && result.data.annotatedImage.startsWith('data:image/jpeg;base64,'))
-        imagePreviews.set(message, result.data.annotatedImage)
-      if (/^\d+$/.test(result.data.detectionCount) && imagePreviews.has(message))
-        message.frameCount = Number(result.data.detectionCount)
-      message.imageStreaming = true
-      message.imageRef = result.data.imageRef
-      message.text = result.data.answer
-      message.status = 'COMPLETED'
-      followScroll()
+      // Preserve the existing single-image API, processing every selected file in order.
+      for (; imageIndex < imageFiles.length; imageIndex++) {
+        if (sendController.signal.aborted || disposed || owner !== capturedOwner || token !== user.token || activeId.value !== session.id) return
+        if (imageIndex > 0) {
+          session.messages.push(createAssistantMessage())
+          message = session.messages.at(-1)
+          Object.assign(message, { conversationId: session.id, imageUpload: true, imageQuestion: true })
+          activeMessage = message
+          followScroll()
+        }
+        const body = new FormData()
+        body.append('file', imageFiles[imageIndex])
+        // Match SmartVisionWorkbench's exact detector input; retain the original for visual interpretation.
+        const detectionFile = await compressImageForYolo(imageFiles[imageIndex])
+        if (sendController.signal.aborted || disposed || owner !== capturedOwner || token !== user.token || activeId.value !== session.id) return
+        body.append('detectionFile', detectionFile)
+        // The server's default auto route interprets the image and question, then selects YOLO if needed.
+        body.append('sessionId', session.id)
+        if (workAnchor) body.append('workRun', workAnchor)
+        body.append('question', text)
+        const response = await fetch('/api/assistant-v2/images/ask', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + token }, body, signal: sendController.signal,
+        })
+        const result = await response.json().catch(() => null)
+        if (!response.ok || result?.code !== 200 || !result?.data?.answer)
+          throw new Error(result?.message || '图片问答服务暂不可用，请确认后端已加载图片接口。')
+        if (sendController.signal.aborted || capturedOwner !== owner || token !== user.token || disposed || activeId.value !== session.id || message.status !== 'RUNNING') return
+        if (typeof result.data.annotatedImage === 'string' && result.data.annotatedImage.startsWith('data:image/jpeg;base64,'))
+          imagePreviews.set(message, result.data.annotatedImage)
+        if (/^\d+$/.test(result.data.detectionCount) && imagePreviews.has(message))
+          message.frameCount = Number(result.data.detectionCount)
+        message.imageStreaming = true
+        message.imageRef = result.data.imageRef
+        message.text = (imageFiles.length > 1 ? `### 图片 ${imageIndex + 1} / ${imageFiles.length}\n\n` : '') + result.data.answer
+        message.status = 'COMPLETED'
+        persist()
+        followScroll()
+      }
       return
     }
     let photoEvidence
@@ -590,43 +581,27 @@ async function send(replay = null, supplement = null) {
     if (needsOrderIntake) {
       let envelope
       try {
-        envelope = await orderTurn(token, { sessionId: session.id, requestId: message.id, text, ...mode }, { signal: controller.signal })
-        if (mode && (envelope?.modelSource !== mode.modelSource || envelope.ragEnabled !== mode.ragEnabled)) {
-          throw new Error('订单服务没有确认本次所选模型和 RAG 状态。')
-        }
+        envelope = await orderTurn(token, { sessionId: session.id, requestId: message.id, text }, { signal: controller.signal })
       } catch (error) {
         const unavailable = error.name === 'TypeError' || error.code === 503
-        if (mode || !unavailable || error.name === 'AbortError' || controller.signal.aborted || !queryReady.value) throw error
+        if (!unavailable || error.name === 'AbortError' || controller.signal.aborted || !queryReady.value) throw error
         // Intake never confirms an order. Continue the existing read-only path once,
         // retaining privacy markers because the unclassified text may contain PII.
         message.orderIntakeNotice = '订单信息识别暂不可用，当前仅执行只读查询。订单草稿状态请稍后核对。'
         message.orderMessage = true
         envelope = { handled: false }
       }
-      if (capturedOwner !== owner || token !== user.token || disposed || controller?.signal.aborted) return
+      if (capturedOwner !== owner || token !== user.token || disposed) return
       if (envelope.handled) {
         applyOrderEnvelope(message, envelope)
         return
       }
-      if (!mode && !queryReady.value) {
+      if (!queryReady.value) {
         applyOrderEnvelope(message, { handled: true, reply: '当前账号可办理订单，请说明需要购买的产品和数量。', steps: envelope.steps || [] })
         return
       }
       delete message.orderFlow
       if (!message.orderIntakeNotice) session.messages.at(-2).orderMessage = false
-    }
-    if (mode) {
-      const signal = controller.signal
-      const result = await modelChatTurn(token, { ...mode, text, history }, signal)
-      if (signal.aborted || disposed || capturedOwner !== owner || token !== user.token) return
-      if (result?.modelSource !== mode.modelSource || result.ragEnabled !== mode.ragEnabled || !result.reply?.trim()) {
-        throw new Error('后端没有确认本次所选模型和 RAG 状态。')
-      }
-      message.result = result
-      message.text = result.reply
-      message.status = 'COMPLETED'
-      followScroll()
-      return
     }
     if (!queryReady.value) throw new Error('查询服务暂不可用，请稍后重新连接。')
     await streamWorkbench(
@@ -661,7 +636,6 @@ async function send(replay = null, supplement = null) {
       }
       if (error.name !== 'AbortError' && !message.runId && !message.orderFlow && !input.value && activeId.value === session.id) {
         input.value = typed
-        if (imageFile) { pendingImage.value = imageFile; imageMode.value = photoMode }
       }
       interruptMessage(
         message,
@@ -671,9 +645,15 @@ async function send(replay = null, supplement = null) {
     }
   } finally {
     delete message.routing
-    busy.value = false
-    controller = null
-    activeMessage = null
+    if (imageFile && imageIndex < imageFiles.length && !disposed && capturedOwner === owner && token === user.token && activeId.value === session.id) {
+      imageFiles.slice(imageIndex).forEach(addImage)
+      if (!input.value) input.value = typed
+    }
+    if (controller === sendController) {
+      busy.value = false
+      controller = null
+      activeMessage = null
+    }
     if (capturedOwner === owner && token === user.token && !disposed) persist()
   }
 }
@@ -741,6 +721,8 @@ async function productionDecision(message, decision) {
     if (reply?.proposalId !== id || !['EXECUTED', 'REJECTED'].includes(reply.status)) throw new Error('业务服务返回的方案或处理状态不一致')
     flow.status = reply.status
     flow.result = reply.result
+    if (reply.planning) flow.planning = reply.planning
+    if (reply.warehouseRefreshFailed) { delete flow.planning; message.error = '入库已执行，库位图刷新失败，请到仓储库位图核对。' }
     finishProductionRequest(step, 'COMPLETED', reply.status === 'REJECTED' ? '业务服务确认方案已取消。'
       : reply.result?.allDone === false ? '业务服务返回部分完成，请核对未完成项目。' : '业务服务确认操作已执行。')
     message.text = reply.result?.message || reply.reply || reply.message || ''
@@ -893,10 +875,10 @@ async function copy(text) {
 </script>
 
 <template>
-  <div class="agent-workbench" :class="{ 'has-messages': messages.length, 'inspector-open': !direct && inspectorOpen, 'history-collapsed': historyCollapsed }">
+  <div class="agent-workbench" :class="{ 'has-messages': messages.length, 'inspector-open': inspectorOpen, 'history-collapsed': historyCollapsed }">
     <button v-if="showHistory" class="history-overlay" aria-label="关闭会话列表" @click="showHistory = false" />
     <aside class="workbench-history" :class="{ 'is-open': showHistory }" aria-label="新助手会话">
-      <div class="history-heading"><span class="brand-mark" aria-hidden="true"><DisplayMark /></span><strong>生产协作助手</strong><button class="icon-button history-collapse" aria-label="收起会话栏" @click="historyCollapsed = true"><PanelLeft /></button><button class="icon-button mobile-close" aria-label="关闭会话列表" @click="showHistory = false"><Close /></button></div>
+      <div class="history-heading"><span class="brand-mark" aria-hidden="true"><AICore v-if="messages.length" :state="visualPhase" /><DisplayMark v-else /></span><strong>生产协作助手</strong><button class="icon-button history-collapse" aria-label="收起会话栏" @click="historyCollapsed = true"><PanelLeft /></button><button class="icon-button mobile-close" aria-label="关闭会话列表" @click="showHistory = false"><Close /></button></div>
       <div class="sidebar-actions">
         <button class="new-conversation" @click="newSession"><Plus /><span>新对话</span></button>
         <label class="history-search"><Search /><input v-model="search" placeholder="搜索对话…" aria-label="搜索会话" /></label>
@@ -917,56 +899,52 @@ async function copy(text) {
         <div class="account-row"><span class="account-avatar">{{ user.displayName?.slice(0, 1) || 'M' }}</span><span class="account-name">{{ user.displayName }}<small>MES 工作空间</small></span><span class="account-presence" /></div>
       </div>
     </aside>
-    <el-drawer v-model="businessToolsOpen" title="业务指令与语音" size="min(680px, 100vw)" append-to-body destroy-on-close>
-      <BusinessActions v-if="businessToolsOpen" embedded />
-    </el-drawer>
     <main class="workbench-main">
-      <WorkbenchGraphWindow v-if="graphWindow" :key="graphWindow" :mode="graphWindow" :message="inspectedMessage" :token="user.token" :can-ingest="user.userInfo?.roleCode === 'ADMIN'" @close="graphWindow = ''" />
+      <SceneTransition><WorkbenchGraphWindow v-if="graphWindow" :key="graphWindow" :mode="graphWindow" :message="graphCitation?.message || inspectedMessage" :node-id="graphCitation?.nodeId" :token="user.token" :role-code="user.userInfo?.roleCode" :can-ingest="!!user.token" @close="graphWindow = ''" /></SceneTransition>
       <header class="workbench-header">
         <button class="icon-button mobile-history" aria-label="打开会话列表" @click="toggleHistory"><PanelLeft /></button>
         <div class="workspace-breadcrumb"><span>生产协作</span><ChevronRight /><strong class="assistant-header-title">{{ active?.title || '新对话' }}</strong></div>
-        <button class="icon-button" title="业务指令与语音" aria-label="业务指令与语音" @click="businessToolsOpen = true"><MessageSquare /></button>
         <div class="graph-launchers">
           <button aria-haspopup="dialog" aria-label="查看 Dify 工作流" title="查看 Dify 工作流" @click="graphWindow = 'workflow'"><GitBranch/><span>Dify 工作流</span></button>
           <button aria-haspopup="dialog" aria-label="查看联合知识图" title="查看联合知识图" @click="graphWindow = 'knowledge'"><Share2/><span>联合知识图</span></button>
         </div>
         <button class="connection-status" :class="{ online: ready }" :disabled="checking" aria-label="刷新连接状态" @click="checkConnection"><i />{{ statusText }}<Loading v-if="checking" class="spin" /></button>
-        <button v-if="!direct" class="icon-button inspector-toggle" :aria-pressed="inspectorOpen" :aria-label="inspectorOpen ? '收起 Agent 面板' : '展开 Agent 面板'" @click="inspectorOpen = !inspectorOpen"><PanelRight /></button>
+        <button class="icon-button inspector-toggle" :aria-pressed="inspectorOpen" :aria-label="inspectorOpen ? '收起 Agent 面板' : '展开 Agent 面板'" @click="inspectorOpen = !inspectorOpen"><PanelRight /></button>
       </header>
       <div class="chat-stage" :class="{ 'is-empty': !messages.length }">
+        <AuroraBackground v-if="!messages.length" />
         <section v-if="!messages.length" class="workbench-welcome">
-            <div class="welcome-emblem" aria-hidden="true"><DisplayMark /></div>
+            <div class="welcome-emblem"><AICore :state="visualPhase" /></div>
             <div class="welcome-eyebrow">MES WORKSPACE</div>
             <h1>从一个生产问题开始</h1>
-            <p>{{ direct ? '输入生产问题，或选择快捷业务查询。' : productionExample ? '查询生产进度，或提出业务操作并核对执行方案。' : queryReady ? '查询生产现场的数据，跟进工单与质量问题。' : '描述订购需求，核对信息后提交订单审核。' }}</p>
+            <p>{{ productionExample ? '查询生产进度，或提出业务操作并核对执行方案。' : queryReady ? '查询生产现场的数据，跟进工单与质量问题。' : '描述订购需求，核对信息后提交订单审核。' }}</p>
         </section>
         <div v-show="messages.length" ref="list" class="conversation-scroll" @scroll.passive="trackScroll">
           <div class="conversation-content">
             <article v-for="message in messages" :key="message.id" class="workbench-message" :class="message.role">
-              <template v-if="message.role === 'user'"><div class="user-bubble">{{ message.text }}</div><div v-if="legacyMessageContext(message)" class="user-context">{{ legacyMessageContext(message) }}</div></template>
+              <template v-if="message.role === 'user'">
+                <div class="user-bubble">
+                  <ChatUserImages v-if="message.images?.length" :images="message.images" :owner="user.userInfo?.userId" :session-id="activeId" />
+                  <span>{{ message.text }}</span>
+                </div>
+                <div v-if="message.imageStorageError" class="user-context">{{ message.imageStorageError }}</div>
+                <div v-if="legacyMessageContext(message)" class="user-context">{{ legacyMessageContext(message) }}</div>
+              </template>
               <template v-else>
                 <ProductionCalculationFlow :message="message" />
-                <AgentCollaborationStream v-if="!message.modelSource && !message.routing && !message.directChat" :message="message" />
+                <AgentCollaborationStream v-if="!message.routing && !message.directChat" :message="message" />
                 <OrderFlowCard v-if="message.orderFlow && !message.orderFlow.classifying" :flow="message.orderFlow" :busy="busy || !orderReady" :customer="user.userInfo?.roleCode === 'CUSTOMER'" :historical="historicalOrder(message)" @action="orderAction(message, $event)" />
                 <ProductionOperationCard v-if="message.productionFlow?.confirmation || message.productionFlow?.planning || message.productionFlow?.status === 'NEEDS_INPUT'" :flow="message.productionFlow" :latest="messages.at(-1) === message" :busy="busy || !!pendingImage" @decision="productionDecision(message, $event)" @supplement="supplementProduction(message, $event)" @operator-change="changeProductionOperator(message, $event)" />
-                <small v-if="isDirectSource(message.modelSource)" class="model-caption">{{ message.modelSource === 'API' ? 'API 模型' : '本地模型' }}{{ message.result?.model ? ' · ' + message.result.model : '' }} · {{ message.ragEnabled ? (message.result?.ragStatus === 'NO_MATCHES' ? 'RAG 未检索到匹配资料' : 'RAG 开启') : 'RAG 关闭' }}</small>
                 <p v-if="message.orderIntakeNotice" class="message-error" role="status">{{ message.orderIntakeNotice }}</p>
-                <div v-if="(!message.orderFlow || message.orderFlow.classifying) && message.status === 'RUNNING' && !message.directChat && !message.agents.length && !message.workflow" class="waiting-line"><Loading class="spin" />{{ isDirectSource(message.modelSource) ? '正在等待模型回复…' : message.productionFlow ? '正在准备生产方案…' : message.imageQuestion ? '正在分析图片…' : message.routing || message.orderFlow?.classifying ? '正在理解请求…' : message.runId ? '任务已接收，等待协调执行…' : '正在连接协调服务…' }}</div>
+                <div v-if="(!message.orderFlow || message.orderFlow.classifying) && message.status === 'RUNNING' && !message.directChat && !message.agents.length && !message.workflow" class="waiting-line"><Loading class="spin" />{{ message.productionFlow ? '正在准备生产方案…' : message.imageQuestion ? '正在分析图片…' : message.routing || message.orderFlow?.classifying ? '正在理解请求…' : message.runId ? '任务已接收，等待协调执行…' : '正在连接协调服务…' }}</div>
                 <WorkbenchMarkdown v-if="message.photoObservation" :content="message.photoObservation" :smooth="message.imageStreaming" :streaming="message.status === 'RUNNING' && !message.text" :stopped="['FAILED','CANCELLED','INTERRUPTED'].includes(message.status)" @progress="followScroll()" />
-                <div v-if="message.text" :id="`answer-${message.id}`" class="answer-content"><WorkbenchMarkdown :content="message.text" :smooth="message.directChat || message.result?.presentation === 'compact_stream' || message.imageStreaming" :streaming="message.status === 'RUNNING'" :stopped="['FAILED','CANCELLED','INTERRUPTED'].includes(message.status)" @progress="followScroll()" /></div>
+                <div v-if="message.text" :id="`answer-${message.id}`" class="answer-content"><WorkbenchMarkdown :content="message.text" :citations="knowledgeSources(message)" @citation="locateKnowledge(message,$event)" :smooth="message.directChat || message.result?.presentation === 'compact_stream' || message.imageStreaming" :streaming="message.status === 'RUNNING'" :stopped="['FAILED','CANCELLED','INTERRUPTED'].includes(message.status)" @progress="followScroll()" /></div>
                 <ChatDetectionFrame v-if="imagePreviews.has(message) || (message.frameCount != null && message.imageRef)"
                   :initial="imagePreviews.get(message)" :image-ref="message.imageRef" :count="message.frameCount"
                   :session-id="active.id" :token="user.token" />
                 <WorkbenchMarkdown v-if="message.photoComparison && !message.evidenceInvalidated" :content="message.photoComparison" />
                 <AnswerEvidence v-if="message.result" :message="message" />
-                <KnowledgeSources :message="message" />
-                <details v-if="isDirectSource(message.modelSource) && message.result?.expertExplanations?.length" class="model-analysis">
-                  <summary>查看模型对业务记录的分析</summary>
-                  <section v-for="entry in message.result.expertExplanations" :key="entry.resultRef">
-                    <strong>{{ AGENTS[entry.agentId]?.name || entry.agentId }}</strong>
-                    <WorkbenchMarkdown :content="entry.text" />
-                  </section>
-                </details>
+                <KnowledgeSources :message="message" :token="user.token" @locate="locateKnowledge(message,$event)" />
                 <ExperienceEvidence :message="message" />
                 <details v-for="record in inspectionImageRecords(message)" :key="record.recordId" class="detected-image">
                   <summary>检验图片依据 · {{ record.inspectionNo || record.inspectionId }} · {{ record.recordedAt }}</summary>
@@ -979,22 +957,22 @@ async function copy(text) {
           </div>
         </div>
         <footer ref="composerArea" class="composer-area">
-          <WorkbenchModeSelector :source="source" :rag="rag" :busy="busy" @source="setMode($event)" @rag="setMode(source, $event)" />
           <div v-if="statusHint" class="connection-notice" role="status"><span>{{ statusHint }}</span><button v-if="!busy" @click="checkConnection">重新连接</button></div>
-          <input ref="attachmentInput" class="attachment-input" type="file" accept=".txt,.md,.csv,.json,.jpg,.jpeg,.png" aria-label="选择图片或文本资料" @change="attachTextFile" />
-          <div v-if="pendingImage" class="image-attachment">
-            <img v-if="pendingThumbnail" :src="pendingThumbnail" alt="待发送的图片" />
-            <select v-model="imageMode" aria-label="图片分析方式"><option value="auto">图片问答 · 自动识别</option><option value="screen">屏幕划痕检测</option></select>
-            <button type="button" aria-label="移除图片" @click="clearImage"><Close :size="16" /></button>
+          <input ref="attachmentInput" class="attachment-input" type="file" multiple :disabled="busy" accept=".txt,.md,.csv,.json,.jpg,.jpeg,.png" aria-label="选择图片或文本资料" @change="attachTextFile" />
+          <div v-if="pendingImages.length" class="image-attachments" aria-label="待发送图片">
+            <div v-for="image in pendingImages" :key="image.id" class="image-attachment" :title="image.file.name">
+              <img :src="image.url" alt="待发送的图片" />
+              <button type="button" :aria-label="`移除图片 ${image.file.name}`" @click="removeImage(image.id)"><Close :size="13" :stroke-width="2" /></button>
+            </div>
           </div>
           <WorkbenchComposer ref="composer" v-model="input" :welcome="!messages.length" :busy="busy" :can-send="canSend" @send="send" @stop="stop" @attach="attachmentInput?.click()" @paste-files="pasteFiles" />
         </footer>
         <nav v-if="!messages.length" class="welcome-shortcuts" aria-label="快捷提问">
-          <div class="suggestions"><button v-for="item in introductory" :key="item.title" @click="chooseExample(item)"><span class="suggestion-icon"><component :is="item.icon" /></span><span class="suggestion-copy"><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><ArrowUpRight /></button></div>
+          <div class="suggestions"><button v-for="(item, index) in introductory" :key="item.title" v-spotlight :style="{'--entry-delay': `${index * 65}ms`}" @click="chooseExample(item)"><span class="suggestion-icon"><VisualSurface :kind="item.visual"><component :is="item.icon" /></VisualSurface></span><span class="suggestion-copy"><strong>{{ item.title }}</strong><small>{{ item.description }}</small></span><ArrowUpRight /></button></div>
         </nav>
       </div>
     </main>
-    <aside v-if="!direct && inspectorOpen" class="workbench-inspector" aria-label="Agent 执行检查面板"><AgentInspector :message="inspectedMessage" @close="inspectorOpen = false" /></aside>
+    <aside v-if="inspectorOpen" class="workbench-inspector" aria-label="Agent 执行检查面板"><AgentInspector :message="inspectedMessage" @close="inspectorOpen = false" /></aside>
   </div>
 </template>
 
@@ -1003,9 +981,10 @@ async function copy(text) {
 <style scoped>
 .detected-image { margin:8px 0; font-size:13px }
 .detected-image img { display:block; max-width:100%; max-height:440px; margin-top:8px; object-fit:contain }
-.image-attachment { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; margin-bottom:6px }
-.image-attachment img { width: 48px; height: 38px; object-fit: contain; border-radius: 4px; }
-.image-attachment select,.image-attachment button { font:inherit; color:inherit; background:transparent; border:1px solid var(--aw-border); border-radius:6px; padding:4px }
-.model-caption { display: block; margin: 0 0 6px; font-size: 12px; color: var(--aw-muted); }
-.model-analysis { margin-block: 10px; } .model-analysis summary { cursor: pointer; }
+.image-attachments { display:flex; gap:10px; flex-wrap:wrap; padding:4px 2px; margin-bottom:8px; max-height:180px; overflow-y:auto; }
+.image-attachment { position:relative; flex:0 0 76px; width:76px; height:76px; box-sizing:border-box; border:1px solid var(--aw-border); border-radius:10px; background:var(--aw-bg); }
+.image-attachment img { display:block; width:100%; height:100%; object-fit:cover; border-radius:9px; }
+.image-attachment button { position:absolute; top:3px; right:3px; display:grid; place-items:center; width:22px; height:22px; min-width:0; min-height:0; padding:0; border:1px solid #d9e1ec; border-radius:50%; background:#fff; color:#475569; cursor:pointer; transition:background .15s,color .15s; }
+.image-attachment button:hover { background:#eef2f7; color:#172033; }
+.image-attachment button:focus-visible { outline:2px solid var(--mes-accent); outline-offset:2px; }
 </style>

@@ -1,7 +1,7 @@
 package com.upc.computer.assistant.v2.operations;
 
 import com.fasterxml.jackson.databind.*;
-import com.upc.computer.ai.action.AgentActionPlanService;
+import com.upc.computer.assistant.v2.action.AgentActionPlanService;
 import com.upc.computer.assistant.v2.orders.OrderSessionGuard;
 import com.upc.computer.common.*;
 import com.upc.computer.dto.LoginResponse;
@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 /** Bounded observe/plan/act loop. Model output can call reads or prepare a proposal, never commit it. */
 @Service
 public class ProductionTaskService {
+    @org.springframework.beans.factory.annotation.Autowired private WarehouseInboundChoice inbound;
     public record Turn(String text,String sessionId,String actionCode,Map<String,Object> fields,List<Map<String,String>> history){}
     private final ProductionTaskModel model;
     private final ProductionTaskTools tools;
@@ -72,6 +73,13 @@ public class ProductionTaskService {
                 fields.putAll(supplied);
                 return preview(turn.sessionId(),turn.actionCode(),fields,user,state,key,emitter,authorization);
             }
+            // Explicit warehouse actions and scoped slot replies use the same checked preview/confirmation path.
+            var warehouseFocus=map(state.get("focused"));
+            boolean warehouseReply="confirmInbound".equals(warehouseFocus.get("actionCode")) && turn.text().matches("(?is).*(?:IN[0-9_-][A-Z0-9_-]*|FG[-_][A-Z0-9_-]+).*") && !ProductionCommand.isInquiry(turn.text());
+            if(ProductionCommand.detect(turn.text())==ProductionCommand.INBOUND || warehouseReply){
+                var fields=ProductionCommand.INBOUND.bind(turn.text(),"confirmInbound".equals(warehouseFocus.get("actionCode"))?map(warehouseFocus.get("fields")):Map.of());
+                return preview(turn.sessionId(),"confirmInbound",fields,user,state,key,emitter,authorization);
+            }
             // A short, explicit fulfilment choice is a form answer, not a new open-ended task.
             // Resolve its entity and quantity from live authorized data; never from prior assistant prose.
             var focusedFields=map(map(state.get("focused")).get("fields"));
@@ -92,7 +100,7 @@ public class ProductionTaskService {
                 if(quantity==null || !quantity.toString().matches("[1-9][0-9]{0,6}"))
                     throw new BusinessException(409,"订单缺少明确订购数量，请补充本次新生产数量");
                 var selected=new LinkedHashMap<String,Object>();
-                selected.put("orderId",choiceOrder);selected.put("plannedQty",quantity.toString());
+                selected.put("orderId",choiceOrder);selected.put("plannedQty",quantity.toString());selected.put("fulfillment","NEW_PRODUCTION");
                 state.put("fulfillmentChoice","NEW_PRODUCTION");
                 return preview(turn.sessionId(),"saveProductionPlan",selected,user,state,key,emitter,authorization);
             }
@@ -190,7 +198,8 @@ public class ProductionTaskService {
     private Map<String,Object> preview(String sessionId,String action,Map<String,Object> fields,LoginResponse user,
             Map<String,Object> state,String key,Emitter emitter,String authorization){
         active(authorization,user);
-        String call=emitter.start("PRODUCTION","preview","检查业务状态、生成可确认方案");
+        String actionAgent="confirmInbound".equals(action)?"SUPPLY":"PRODUCTION";
+        String call=emitter.start(actionAgent,"preview","confirmInbound".equals(action)?"读取入库任务和库位，核对成品入库方案":"检查业务状态、生成可确认方案");
         try {
             String old=Objects.toString(state.get("proposalId"),"");
             if(!old.isBlank()){
@@ -204,7 +213,11 @@ public class ProductionTaskService {
                    (!fields.containsKey("orderIds") || Objects.equals(fields.get("orderIds"),previous.get("orderIds"))) &&
                    (!fields.containsKey("orderId") || !previous.containsKey("orderIds")) &&
                    (fields.get("orderId")==null || Objects.equals(fields.get("orderId"),previous.get("orderId")))) {
-                    var merged=new LinkedHashMap<>(previous);if(fields.containsKey("fulfillment")&&!fields.containsKey("plannedQty"))merged.remove("plannedQty");merged.putAll(fields);fields=merged;
+                    var merged=new LinkedHashMap<>(previous);
+                    if(fields.containsKey("fulfillment")&&!Objects.equals(fields.get("fulfillment"),previous.get("fulfillment"))) {merged.remove("plannedQty");merged.remove("stockQty");}
+                    if(fields.containsKey("plannedQty")&&!fields.containsKey("stockQty"))merged.remove("stockQty");
+                    if(fields.containsKey("stockQty")&&!fields.containsKey("plannedQty"))merged.remove("plannedQty");
+                    merged.putAll(fields);fields=merged;
                 }
             }
             // The planner has already selected an explicit action; the legacy UI's
@@ -243,9 +256,9 @@ public class ProductionTaskService {
             state.remove("proposalId");
             if(result.confirmation()!=null)state.put("proposalId",result.confirmation().get("proposalId"));
             save(key,state);
-            emitter.end("PRODUCTION",call,"preview","COMPLETED",result.status().equals("PENDING")?"方案已准备，等待用户确认；未执行写入":"已返回可选对象或待补充字段");
+            emitter.end(actionAgent,call,"preview","COMPLETED",result.status().equals("PENDING")?"方案已准备，等待用户确认；未执行写入":"已返回可选对象或待补充字段");
             data.put("taskManaged",true);data.put("goal",state.getOrDefault("goal",""));return data;
-        }catch(RuntimeException e){emitter.end("PRODUCTION",call,"preview","FAILED",e instanceof BusinessException?limit(e.getMessage(),300):"方案准备失败");throw e;}
+        }catch(RuntimeException e){emitter.end(actionAgent,call,"preview","FAILED",e instanceof BusinessException?limit(e.getMessage(),300):"方案准备失败");throw e;}
     }
     public Map<String,Object> decide(String sessionId,String proposalId,String decision,String authorization){
         var user=sessions.requireActive(authorization);String key=key(user,sessionId);var lock=lock(key);
@@ -253,7 +266,11 @@ public class ProductionTaskService {
             Map<String,Object> state=load(key);
             if(!proposalId.equals(state.get("proposalId"))&&!proposalId.equals(state.get("lastProposalId")))throw new BusinessException(409,"方案已被替换或不属于当前任务，请重新预览");
             if(!Set.of("APPROVE","SKIP").contains(decision))throw new BusinessException(400,"请使用方案确认按钮");
-            Map<String,Object> result=plans.confirmProduction(proposalId,decision,user);
+            Map<String,Object> result=new LinkedHashMap<>(plans.confirmProduction(proposalId,decision,user));
+            if("EXECUTED".equals(result.get("status")) && "confirmInbound".equals(result.get("action"))) {
+                try {result.put("planning",Map.of("warehouse",inbound.context(user)));}
+                catch(RuntimeException refreshFailed){result.put("warehouseRefreshFailed",true);}
+            }
             // A lost-response retry for a completed prior step must not clear a newer proposal.
             if(!proposalId.equals(state.get("proposalId")))return result;
             Map<String,Object> anchors=map(state.get("anchors"));
@@ -271,7 +288,7 @@ public class ProductionTaskService {
     }
     @SuppressWarnings("unchecked") private static Map<String,Object> map(Object value){return value instanceof Map<?,?> m?new LinkedHashMap<>((Map<String,Object>)m):new LinkedHashMap<>();}
     private static String limit(String value,int max){return value==null?"":value.substring(0,Math.min(max,value.length()));}
-    private static String agent(String tool){return tool.equals("orders")?"ORDER":tool.equals("resources")?"EQUIPMENT":"PRODUCTION";}
+    private static String agent(String tool){return tool.equals("inboundContext")?"SUPPLY":tool.equals("orders")?"ORDER":tool.equals("resources")?"EQUIPMENT":"PRODUCTION";}
     private static String summary(Object data){
         if(data instanceof Collection<?> rows){
             var identifiers=rows.stream().filter(r->r instanceof Map<?,?>).map(r->(Map<?,?>)r)

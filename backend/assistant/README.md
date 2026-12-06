@@ -1,6 +1,8 @@
 # 新助手后端资产
 
-当前状态：**第五阶段七 Agent 与八种订单场景已通过真实只读联调；新增独立 Vue 聊天工作台和 Java 18083 网关，原助手的开关及业务处理保持不变。** 工作台复用真实 MES 登录，仅向当前启用的管理员开放原订单白名单，回答中显示真实 Agent 状态。使用见[工作台指南](deploy/WORKBENCH-SETUP.md)。
+> 2026-11-29 整理说明：旧 Spring AI、NLU/ASR 助手及其回退入口已移除。当前界面为 `/assistant` 的多 Agent 对话；业务确认、执行和审计代码位于 Java `assistant/v2/action`。下方阶段记录为历史进展，涉及“保留原助手”的描述不再适用于当前版本。当前目录与入口以根 README 和 `docs/DIRECTORY-MAP.md` 为准。
+
+当前状态：**第五阶段七 Agent 与八种订单场景已通过真实只读联调；新增独立 Vue 聊天工作台和 Java 18083 网关，旧对话入口已退役，生产操作通过新助手的确认与审计服务执行。** 工作台复用真实 MES 登录，仅向当前启用的管理员开放原订单白名单，回答中显示真实 Agent 状态。使用见[工作台指南](deploy/WORKBENCH-SETUP.md)。
 
 RAGFlow 新增 Python 文档解析适配、草稿校验与隔离暂存；由于本机可用内存不足，完整服务未启动，尚未实测解析质量，也未替换当前知识版本。见[RAGFlow 接入指南](deploy/STAGE7-RAGFLOW-SETUP.md)。公开 GraphRAG 运行仍见[第四阶段指南](deploy/STAGE4-GRAPHRAG-SETUP.md)。
 
@@ -22,7 +24,7 @@ RAGFlow 新增 Python 文档解析适配、草稿校验与隔离暂存；由于�
 - 单独验证新配置的绑定与启用前检查；检查本身不连接任何服务。
 - 从目录和七角色登记确定后续代码的落点。
 
-第二阶段已通过真实Dify传输联调，登录会话存储为测试替身；不代替MES浏览器验收。第三阶段已单独验证Python/API/Qdrant、Dify知识回答及14条MySQL只读投影。第五阶段已通过独立只读运行入口完成Dify真实订单101的交付链和六专家扩展知识调用；质量、入库及库存分配证据未完整覆盖，返回PARTIAL/UNKNOWN，不能直接承诺交期。false保留原助手，true时失败不自动回落。第二阶段接入步骤见[配置清单](deploy/STAGE2-DIFY-SETUP.md)，当前预览见[第五阶段指南](deploy/STAGE5-AGENTS-SETUP.md)。
+第二阶段已通过真实Dify传输联调，登录会话存储为测试替身；不代替MES浏览器验收。第三阶段已单独验证Python/API/Qdrant、Dify知识回答及14条MySQL只读投影。第五阶段已通过独立只读运行入口完成Dify真实订单101的交付链和六专家扩展知识调用；质量、入库及库存分配证据未完整覆盖，返回PARTIAL/UNKNOWN，不能直接承诺交期。该阶段的旧入口现已退役。第二阶段接入步骤见[配置清单](deploy/STAGE2-DIFY-SETUP.md)，当前预览见[第五阶段指南](deploy/STAGE5-AGENTS-SETUP.md)。
 
 ## 开发边界
 

@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUp, Paperclip, Square } from 'lucide-vue-next'
+import AnimatedBorder from './effects/AnimatedBorder.vue'
+import { vSpotlight } from './effects/spotlight'
 const props = defineProps<{ modelValue: string; busy: boolean; canSend: boolean; welcome?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; send: []; stop: []; attach: []; 'paste-files': [files: File[]] }>()
 const textarea = ref<HTMLTextAreaElement | null>(null)
 const composing = ref(false)
+const focused = ref(false)
+const form = ref<HTMLFormElement | null>(null)
 const expanded = computed(() => props.welcome || props.modelValue.length > 0)
 const height = ref(props.welcome ? 104 : 54)
 let observer: ResizeObserver | undefined
@@ -27,7 +31,15 @@ onMounted(() => {
   if (textarea.value) observer.observe(textarea.value)
 })
 onBeforeUnmount(() => observer?.disconnect())
-function send() { if (!props.busy && props.canSend && !composing.value) emit('send') }
+function send() {
+  if (props.busy || !props.canSend || composing.value) return
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) form.value?.animate([
+    { filter: 'drop-shadow(0 0 0px #79a5ff00)' },
+    { filter: 'drop-shadow(0 0 14px #79a5ff88)', offset: .25 },
+    { filter: 'drop-shadow(0 0 0px #79a5ff00)' },
+  ], { duration: 560, easing: 'ease-out' })
+  emit('send')
+}
 function keydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || composing.value || event.keyCode === 229) return
   event.preventDefault()
@@ -51,7 +63,8 @@ defineExpose({ focus: () => textarea.value?.focus() })
 </script>
 
 <template>
-  <form class="workbench-composer" :class="{ expanded }" :style="{ height: `${height}px` }" @submit.prevent="send">
+  <form ref="form" v-spotlight class="workbench-composer" @focusin="focused = true" @focusout="focused = false" :class="{ expanded }" :style="{ height: `${height}px` }" @submit.prevent="send">
+    <AnimatedBorder :active="focused || !!modelValue" :busy="busy" />
     <textarea ref="textarea" :value="modelValue" rows="1" maxlength="2000"
       placeholder="询问生产协作助手…" aria-label="输入问题"
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
@@ -63,7 +76,7 @@ defineExpose({ focus: () => textarea.value?.focus() })
 </template>
 
 <style scoped>
-.workbench-composer { position: relative; box-sizing: border-box; min-height: 54px; max-height: 220px; border: 1px solid var(--aw-border); border-radius: var(--mes-radius-xl); box-shadow: var(--mes-shadow-composer); background: var(--aw-bg); transition: height var(--mes-motion-normal) var(--mes-ease), border-color var(--mes-motion-fast), box-shadow var(--mes-motion-fast); }
+.workbench-composer { position: relative; isolation: isolate; box-sizing: border-box; min-height: 54px; max-height: 220px; border: 1px solid var(--aw-border); border-radius: var(--mes-radius-xl); box-shadow: var(--mes-shadow-composer); background: var(--aw-bg); transition: height var(--mes-motion-normal) var(--mes-ease), border-color var(--mes-motion-fast), box-shadow var(--mes-motion-fast); }
 .workbench-composer:focus-within { border-color: var(--mes-accent); box-shadow: var(--mes-focus-halo), var(--mes-shadow-composer); }
 .workbench-composer.expanded { border-radius: var(--mes-radius-xl); }
 textarea { position: absolute; top: 14px; left: 46px; width: calc(100% - 98px); height: 24px; padding: 0; border: 0; resize: none; outline: none; background: transparent; color: var(--aw-text); font: 400 15px/24px var(--aw-font-sans); overflow-y: auto; scrollbar-width: thin; }

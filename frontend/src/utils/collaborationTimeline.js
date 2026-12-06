@@ -12,7 +12,7 @@ export function collaborationTimeline(message) {
   const name = id => AGENTS[id]?.name.replace(' Agent', '') || '业务服务'
   for (const event of model.events) {
     const step = ['STEP_STARTED', 'STEP_COMPLETED', 'ORDER_STEP', 'PRODUCTION_STEP'].includes(event.kind)
-    if (!step && !['PLAN_CONFIRMED', 'HANDOFF', 'SUMMARIZING', 'CANCELLED'].includes(event.kind)) continue
+    if (!step && !['PLAN_CONFIRMED', 'HANDOFF', 'SUMMARIZING', 'CANCELLED', 'COLLABORATION_REQUESTED'].includes(event.kind)) continue
     // A service request wraps these actual server calls; do not duplicate its start/finish.
     if (event.kind === 'PRODUCTION_STEP' && event.toolId === 'production.preview' && message.workflow?.events?.length) continue
     if (event.kind === 'PLAN_CONFIRMED') {

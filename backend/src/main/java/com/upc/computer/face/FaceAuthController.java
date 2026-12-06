@@ -19,6 +19,10 @@ public class FaceAuthController {
     public record PasswordRequest(String password) {
         @Override public String toString() { return "FacePasswordRequest[REDACTED]"; }
     }
+    public record DelegatedCaptureRequest(String imageBase64, String password, boolean consent, String consentVersion,
+                                          Long targetUserId, boolean subjectConsent) {
+        @Override public String toString() { return "FaceDelegatedCaptureRequest[REDACTED]"; }
+    }
     public record PreviewRequest(String imageBase64, boolean consent, String consentVersion) {
         @Override public String toString() { return "FacePreviewRequest[REDACTED]"; }
     }
@@ -88,12 +92,49 @@ public class FaceAuthController {
         LoginResponse session = guard.require(header);
         requireAdmin(session, userId);
         reauthenticate(session, body.password(), userId, "ADMIN_DELETE_AUTH");
-        return Result.success(faces.revoke(session.getUserId(), userId));
+        return Result.success(faces.revokeDelegated(session.getUserId(), userId));
     }
-    private void requireAdmin(LoginResponse session, long targetId) {
-        if (targetId <= 0) throw new FaceException(400, "INVALID_TARGET", "用户编号无效");
+    @GetMapping("/users")
+    public Result<Map<String, Object>> users(@RequestHeader(value = "Authorization", required = false) String header,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize,
+            @RequestParam(required = false) String name, @RequestParam(required = false) String username,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String department, @RequestParam(required = false) String state,
+            @RequestParam(defaultValue = "updatedAtDesc") String sort) {
+        LoginResponse session = guard.require(header);
+        requireAdmin(session, null);
+        return Result.success(faces.directory(page, pageSize, name, username, keyword, department, state, sort));
+    }
+    @PutMapping("/users/{userId}")
+    public Result<Map<String, Object>> enrollUser(@RequestHeader(value = "Authorization", required = false) String header,
+            @PathVariable long userId, @RequestBody DelegatedCaptureRequest body) {
+        LoginResponse session = guard.require(header);
+        requireAdmin(session, userId);
+        reauthenticate(session, body.password(), userId, "ADMIN_ENROLL_AUTH");
+        return Result.success(faces.enrollDelegated(session.getUserId(), userId, body.targetUserId(), body.subjectConsent(),
+                body.imageBase64(), body.consent(), body.consentVersion()));
+    }
+    @GetMapping("/me/audit")
+    public Result<Map<String, Object>> myAudit(@RequestHeader(value = "Authorization", required = false) String header,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
+        return Result.success(faces.auditHistory(guard.require(header).getUserId(), page, pageSize));
+    }
+    @GetMapping("/users/{userId}/audit")
+    public Result<Map<String, Object>> userAudit(@RequestHeader(value = "Authorization", required = false) String header,
+            @PathVariable long userId, @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
+        LoginResponse session = guard.require(header);
+        requireAdmin(session, userId);
+        return Result.success(faces.auditHistory(userId, page, pageSize));
+    }
+    @GetMapping("/service-status")
+    public Result<Map<String, Object>> serviceStatus(@RequestHeader(value = "Authorization", required = false) String header) {
+        guard.require(header);
+        return Result.success(faces.serviceStatus());
+    }
+    private void requireAdmin(LoginResponse session, Long targetId) {
         try { guard.admin(session); }
         catch (FaceException ex) { store.audit(session.getUserId(), targetId, "ADMIN_ACCESS", "FORBIDDEN"); throw ex; }
+        if (targetId != null && targetId <= 0) throw new FaceException(400, "INVALID_TARGET", "用户编号无效");
     }
     private void reauthenticate(LoginResponse session, String password, long target, String event) {
         try { attempts.management(session.getUserId()); guard.password(session, password); }

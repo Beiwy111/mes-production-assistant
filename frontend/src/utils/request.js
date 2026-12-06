@@ -2,6 +2,7 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { notifySessionExpired } from './sessionExpiry.js'
+import { needsPrimaryRead, markPrimaryReads } from './productionEvents.js'
 
 const isAuthAction = (config) => /\/auth\/(login|register|logout|face\/(?:challenge|login))(?:\?|$)/.test(config?.url || '')
 
@@ -11,6 +12,7 @@ const request = axios.create({
 })
 
 request.interceptors.request.use((config) => {
+  if (import.meta.env?.VITE_TRAINING_REALTIME === 'true' && needsPrimaryRead() && String(config.method || 'get').toLowerCase() === 'get') config.headers['X-MES-Primary'] = 'true'
   const userStore = useUserStore()
   if (userStore.token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${userStore.token}`
@@ -21,6 +23,7 @@ request.interceptors.request.use((config) => {
 
 request.interceptors.response.use(
   (response) => {
+    if (import.meta.env?.VITE_TRAINING_REALTIME === 'true' && ['post','put','patch','delete'].includes(String(response.config?.method || '').toLowerCase())) markPrimaryReads()
     const res = response.data
     const silent = response.config?.silent
     if (res && typeof res.code !== 'undefined') {

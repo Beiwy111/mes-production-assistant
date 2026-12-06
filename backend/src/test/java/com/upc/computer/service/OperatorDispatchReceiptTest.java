@@ -18,6 +18,13 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class OperatorDispatchReceiptTest {
+    @Test void trainingInboxStillRecoversLegacyAssignedTasksAndDoesNotDuplicateRemoteTasks(){
+        var workflow=new MesWorkflowService();var runtime=mock(MesRuntimeStore.class);when(runtime.load()).thenReturn(new MesRuntimeStore.MesRuntimeState());var users=mock(UserMapper.class);var user=new User();user.setUserId(4L);user.setUsername("张操作员");when(users.getUserByUsername("张操作员")).thenReturn(user);when(users.userList()).thenReturn(new ArrayList<>(List.of(user)));
+        var tasks=mock(DispatchTaskMapper.class);var own=new DispatchTask();own.setDispatchNo("DT-OLD");own.setOperatorId(4L);own.setStatus("ASSIGNED");when(tasks.dispatchList()).thenReturn(new ArrayList<>(List.of(own)));var remote=mock(com.upc.computer.training.events.TrainingNotificationClient.class);when(remote.currentInbox()).thenReturn(List.of());
+        ReflectionTestUtils.setField(workflow,"mesRuntimeStore",runtime);ReflectionTestUtils.setField(workflow,"userMapper",users);ReflectionTestUtils.setField(workflow,"dispatchTaskMapper",tasks);ReflectionTestUtils.setField(workflow,"trainingNotifications",remote);
+        assertThat(workflow.listOperatorNotices("张操作员")).singleElement().satisfies(n->assertThat(n).containsEntry("dispatchNo","DT-OLD"));
+        when(remote.currentInbox()).thenReturn(List.of(Map.of("dispatchNo","DT-OLD","targetUsername","张操作员")));assertThat(workflow.listOperatorNotices("张操作员")).hasSize(1);assertThat(workflow.listOperatorNotices("other")).isEmpty();
+    }
     private SqlSession sql;
 
     @AfterEach void closeDatabase() { if (sql != null) sql.close(); }
@@ -72,7 +79,9 @@ class OperatorDispatchReceiptTest {
         ReflectionTestUtils.setField(service,"workOrderProgressService",mock(WorkOrderProgressService.class));
         ReflectionTestUtils.setField(service,"userMapper",users);
         ReflectionTestUtils.setField(service,"processStepMapper",steps);
-        ReflectionTestUtils.setField(service,"equipmentMapper",mock(EquipmentMapper.class));
+        var machines=mock(EquipmentMapper.class);var machine=new Equipment();machine.setEquipmentId(1L);machine.setEquipmentCode("EQ1");machine.setEquipmentName("主板线");machine.setStatus("IDLE");
+        when(machines.equipmentList()).thenReturn(new ArrayList<>(List.of(machine)));when(machines.lockById(1L)).thenReturn(machine);
+        ReflectionTestUtils.setField(service,"equipmentMapper",machines);
         ReflectionTestUtils.setField(service,"mesSnapshotService",mock(MesSnapshotService.class));
         ReflectionTestUtils.setField(service,"dispatchRecommendService",recommendations);
         ReflectionTestUtils.setField(service,"mesRuntimeStore",runtime);
@@ -92,18 +101,20 @@ class OperatorDispatchReceiptTest {
         wo.setStatus("RELEASED");
         when(workOrders.workOrderList()).thenReturn(new ArrayList<>(List.of(wo)));
         when(workOrders.getWorkOrderById(3L)).thenReturn(wo);
-        var user = new User();
+        when(workOrders.lockById(3L)).thenReturn(wo);
+        var user = new User();user.setStatus(1);
         user.setUserId(4L);
         user.setUsername("li_operator");
         user.setRealName("李师傅");
         when(users.getUserByUsername("li_operator")).thenReturn(user);
+        when(users.lockByUsername("li_operator")).thenReturn(user);
         when(users.getUserById(4L)).thenReturn(user);
         var step = new ProcessStep();
         step.setStepId(5L);
         step.setStepName("主板装配");
         when(steps.stepList()).thenReturn(new ArrayList<>(List.of(step)));
         when(steps.getStepById(5L)).thenReturn(step);
-        var rows = List.of(Map.of("recommendedOperator","li_operator","processStep","主板装配","planQty",10));
+        var rows = List.of(Map.of("recommendedOperator","li_operator","processStep","主板装配","planQty",10,"equipmentCode","EQ1"));
         when(recommendations.generateRecommendations("PP123")).thenReturn(Map.of("recommendations",rows));
         when(recommendations.validateRecommendations(eq("PP123"),anyList())).thenReturn(Map.of("hasDanger",false,"canSubmit",true));
         var reviewed = request("confirmSmartDispatch","manager","manager",Map.of("planId","PP123","recommendations",rows));

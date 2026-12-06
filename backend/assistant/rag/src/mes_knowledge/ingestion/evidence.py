@@ -5,6 +5,7 @@ import json
 from functools import lru_cache
 
 from ..config import RAG_ROOT
+from ..graph.alignment import canonical_id, normalize_name
 
 
 def identifier(job_id, kind, key):
@@ -109,7 +110,33 @@ def extract_entities(job_id, chunks):
                 if not citations or citations[-1] != chunk['id']:
                     citations.append(chunk['id'])
             evidence.append((chunk['id'], quote, mentions))
-    return list(entities.values()), evidence
+    return [annotate_identity(entity) for entity in entities.values()], evidence
+
+
+@lru_cache(maxsize=1)
+def identity_glossary():
+    """Only explicit catalog aliases define multilingual equivalence."""
+    registry = {}
+    path = RAG_ROOT / 'corpus' / 'research-claims.json'
+    if path.is_file():
+        for concept in json.loads(path.read_text(encoding='utf-8'))['entities']:
+            for alias in [concept['name'], *concept['aliases']]:
+                registry.setdefault(normalize_name(alias), set()).add((concept['kind'], concept['name']))
+    for name in MACHINE_TERMS.split('|'):
+        registry.setdefault(normalize_name(name), {('Concept', name)})
+    return registry
+
+
+def annotate_identity(entity):
+    """Grounded mentions gain identity metadata; assets/unknown nouns stay local."""
+    matches = identity_glossary().get(normalize_name(entity['name']), set())
+    output = {**entity, 'sourceEntityIds': [entity['id']], 'alignmentScope': 'admin_uploads',
+              'alignmentStatus': 'AMBIGUOUS' if len(matches) > 1 else 'UNRESOLVED_KIND', 'entityKind': 'Mention'}
+    if len(matches) == 1:
+        kind, anchor = next(iter(matches))
+        output.update(entityKind=kind, canonicalId=canonical_id('admin_uploads', kind, anchor),
+                      alignmentStatus='EXACT_NORMALIZED', canonicalName=anchor)
+    return output
 
 
 def extract_relations(job_id, evidence):

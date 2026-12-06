@@ -6,12 +6,16 @@ import {
 } from 'lucide-vue-next'
 import { nodeTypes } from '@/utils/workbenchGraph'
 import EvidencePanel from './EvidencePanel.vue'
+import RetrievalTracePanel from './RetrievalTracePanel.vue'
 
 const props = defineProps({
   selected: Object, nodes: Array, neighbors: Array, pins: Array, depth: Number,
   destination: String, path: Array, downloading: Boolean, downloadError: String,
+  trace: {type:Object,default:()=>({})},
+  semanticSpace:Object, semanticPoint:Object, semanticCluster:Object,
+  publication:Object, publicationVisible:Boolean,
 })
-const emit = defineEmits(['focus', 'depth', 'pin', 'download', 'hide', 'destination'])
+const emit = defineEmits(['focus', 'depth', 'pin', 'download', 'hide', 'destination', 'locatePublication', 'dismissPublication', 'retryPublication'])
 const tab = ref('detail')
 const neighborCount = ref(18)
 const sharedCount = ref(8)
@@ -23,6 +27,7 @@ watch(() => props.selected?.id, () => {
   if (body.value) body.value.scrollTop = 0
 })
 const selectedType = computed(() => nodeTypes[props.selected?.type])
+const retrievalHit = computed(() => props.selected?.type==='chunk' ? props.selected.evidence?.find(hit=>hit.retrieval_source || Number.isFinite(hit.score)) : null)
 const pinned = computed(() => props.pins.some(node => node.id === props.selected?.id))
 const otherPins = computed(() => props.pins.filter(node => node.id !== props.selected?.id))
 watch(() => props.pins, () => { sharedCount.value = 8 })
@@ -66,7 +71,8 @@ function inspect(id) {
 }
 function toggleTab(event) {
   const tabs = Array.from(event.currentTarget.querySelectorAll('[role=tab]'))
-  const position = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : Number(tab.value === 'detail')
+  const current = tabs.findIndex(button=>button.getAttribute('aria-selected')==='true')
+  const position = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 : (current+(event.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length
   tabs[position].focus()
   tabs[position].click()
 }
@@ -82,11 +88,24 @@ defineExpose({ showDetail: () => { tab.value = 'detail' } })
           :tabindex="tab === 'detail' ? 0 : -1" @click="tab = 'detail'">节点详情</button>
         <button id="kg-tab-pins" role="tab" :aria-selected="tab === 'pins'" aria-controls="kg-panel-pins"
           :tabindex="tab === 'pins' ? 0 : -1" @click="tab = 'pins'">分析面板<span v-if="pins.length" class="tab-count">{{ pins.length }}</span></button>
+        <button id="kg-tab-trace" role="tab" :aria-selected="tab === 'trace'" aria-controls="kg-panel-trace"
+          :tabindex="tab === 'trace' ? 0 : -1" @click="tab = 'trace'">检索轨迹</button>
       </div>
       <button class="hide" title="收起详情" aria-label="收起图谱详情" @click="emit('hide')"><X aria-hidden="true"/></button>
     </header>
 
-    <div v-if="tab === 'pins'" id="kg-panel-pins" class="body" role="tabpanel" aria-labelledby="kg-tab-pins">
+    <section v-if="publication" class="publication-notice" role="status" aria-label="知识入图状态">
+      <button class="publication-dismiss" aria-label="关闭新增知识提示" @click="emit('dismissPublication')"><X/></button>
+      <strong>{{publication.error?'新增知识同步失败':publicationVisible?'新增知识已入图':'文件已入库，当前筛选未显示'}}</strong>
+      <p>{{publication.error||publication.filename}}</p>
+      <button v-if="publication.error" @click="emit('retryPublication')">重试同步</button>
+      <button v-else @click="emit('locatePublication')">定位新增文档</button>
+    </section>
+
+    <div v-if="tab === 'trace'" id="kg-panel-trace" class="body" role="tabpanel" aria-labelledby="kg-tab-trace">
+      <RetrievalTracePanel :trace="trace" :nodes="nodes" @focus="inspect"/>
+    </div>
+    <div v-else-if="tab === 'pins'" id="kg-panel-pins" class="body" role="tabpanel" aria-labelledby="kg-tab-pins">
       <div v-if="!pins.length" class="empty"><Pin aria-hidden="true"/><h3>选择分析节点</h3><p>在节点详情中点击「加入分析」，可对照来源、证据与关联路径。</p></div>
       <template v-else>
         <h4>已加入分析 <span class="count">{{ pins.length }}</span></h4>
@@ -122,6 +141,11 @@ defineExpose({ showDetail: () => { tab.value = 'detail' } })
           <div class="node-kicker"><span class="type"><i :style="{ background: selectedType?.color }"/>{{ selectedType?.label || selected.type }}</span>
             <small v-if="selected.provenance">{{ selected.provenance }}</small></div>
           <h3>{{ selected.label }}</h3>
+          <p v-if="retrievalHit" class="hint">
+            <template v-if="Number.isFinite(retrievalHit.score)">{{retrievalHit.score_kind==='cosine'?'向量相似度':'检索得分'}}：{{retrievalHit.score.toFixed(4)}}（非正确率或概率）</template>
+            <template v-else>{{retrievalHit.retrieval_source==='graph'?'图谱扩展命中；无独立向量评分':'本次回执未提供可展示的检索评分'}}</template>
+            <template v-if="Number.isInteger(retrievalHit.retrieval_rank)"> · 本次召回第 {{retrievalHit.retrieval_rank}} 位</template>
+          </p>
           <p v-if="description">{{ description }}</p>
           <button v-if="description && selected.detail.length > 340" class="text-link" @click="fullDescription = !fullDescription">{{ fullDescription ? '收起正文' : '展开完整正文' }}</button>
           <div class="actions"><button @click="emit('focus', selected.id)"><Focus aria-hidden="true"/>聚焦节点</button>
@@ -129,6 +153,11 @@ defineExpose({ showDetail: () => { tab.value = 'detail' } })
           </div>
         </div>
 
+        <section v-if="semanticPoint" class="section">
+          <h4>向量空间位置</h4><p>{{semanticCluster?.label || '语义聚类'}} · {{semanticCluster?.count}} 个当前片段</p>
+          <p class="hint">{{semanticSpace?.method}} 三维降维；聚类与空间距离用于浏览，不表示事实关系或检索命中评分。</p>
+          <details v-if="semanticSpace?.limitations?.length"><summary>投影说明</summary><p v-for="item in semanticSpace.limitations" :key="item" class="hint">{{item}}</p></details>
+        </section>
         <EvidencePanel class="section" :node="selected" :downloading="downloading" :download-error="downloadError"
           @focus="inspect" @download="emit('download', $event)"/>
 
@@ -177,17 +206,21 @@ defineExpose({ showDetail: () => { tab.value = 'detail' } })
 </template>
 
 <style scoped>
+.publication-notice{position:relative;flex:none;margin:10px 12px 0;padding:10px 28px 10px 10px;background:#f1f7fc;border:1px solid #dce8f2;border-radius:6px;color:#365570;font-size:12px}.publication-notice strong{font-weight:500}.publication-notice p{margin:4px 0;overflow-wrap:anywhere}.publication-notice button{border:0;background:transparent;color:#2457a6;cursor:pointer;font:inherit;padding:2px 0}.publication-notice .publication-dismiss{position:absolute;right:7px;top:8px}.publication-dismiss svg{width:14px;height:14px}
+</style>
+
+<style scoped>
 .kg-detail {
   width: clamp(260px, 21vw, 320px); min-height: 0; flex: none; display: flex; flex-direction: column;
   border-left: 1px solid var(--ks-border, #d8e0ea); background: var(--ks-surface, white); color: var(--ks-text, #1f2937);
 }
 header { display: flex; gap: 8px; align-items: center; padding: 0 15px; min-height: 53px; border-bottom: 1px solid var(--ks-border, #d8e0ea); }
-.tabs { display: flex; gap: 17px; align-self: stretch; }
+.tabs { display: flex; gap: 12px; align-self: stretch; }
 button, select { font: inherit; color: inherit; cursor: pointer; }
 button { background: transparent; border: 0; }
 button:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--ks-brand, #2457e6); outline-offset: 2px; }
 svg { flex: none; width: 15px; height: 15px; stroke-width: 1.8; }
-.tabs button { display: flex; align-items: center; gap: 4px; padding: 1px 0 0; border-bottom: 2px solid transparent; color: var(--ks-secondary, #4b5563); font-size: 14px; font-weight: 550; }
+.tabs button { display: flex; align-items: center; gap: 4px; padding: 1px 0 0; border-bottom: 2px solid transparent; color: var(--ks-secondary, #4b5563); font-size: 13px; font-weight: 550; white-space:nowrap; }
 .tabs button[aria-selected=true] { border-color: var(--ks-brand, #2457e6); color: var(--ks-deep, #163b85); font-weight: 650; }
 .count, .tab-count { padding: 0 5px; border-radius: 4px; background: var(--ks-soft, #f6f8fb); color: var(--ks-secondary, #4b5563); font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .hide, .remove { display: grid; place-items: center; width: 27px; height: 27px; margin-left: auto; border-radius: 4px; color: var(--ks-secondary, #4b5563); }

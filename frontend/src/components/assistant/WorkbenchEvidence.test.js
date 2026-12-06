@@ -202,7 +202,7 @@ test('research and analysis panels escape text, validate citations and reveal un
       hypotheses: [{ text: '待验证原因', evidenceRefs: [hit.evidence_ref], verification: '复查样品' }],
       actions: [], missing: ['缺少独立样本'] }] }
   const html = await render(result)
-  for (const value of ['公开资料', '向量检索', '图谱不可用', '第 2–3 页', 'Source excerpt', '业务观察',
+  for (const value of ['本轮知识检索', '向量检索', '图谱不可用', '第 2–3 页', 'Source excerpt', '业务观察',
     '待验证原因', '复查样品', '论文观点不等于业务事实', '缺少独立样本', '&lt;img', '&lt;script&gt;']) assert.ok(html.includes(value), value)
   assert.doesNotMatch(html, /伪造结论|href="javascript:|<script>|<img|<details[^>]*\sopen/)
   assert.match(await render({ knowledgeEvidence: [{ agentId: 'QUALITY', status: 'NO_MATCHES' }] }), /公开资料未命中/)

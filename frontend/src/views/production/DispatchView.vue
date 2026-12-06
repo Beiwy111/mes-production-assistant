@@ -14,7 +14,6 @@
       </el-select>
       <el-button type="warning" @click="openAutoDispatch">一键派工</el-button>
       <el-button type="primary" @click="openManualDispatch">手动派工</el-button>
-      <el-button :loading="releasing" @click="releaseOccupancy">释放占用</el-button>
       <el-button @click="refresh">刷新</el-button>
     </div>
 
@@ -49,12 +48,11 @@
 <script setup>
 import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { useMesStore } from '@/stores/mes'
 import { useUserStore } from '@/stores/user'
 import { DISPATCH_STATUS } from '@/mock/constants'
 import { useMesDelete } from '@/composables/useMesDelete'
-import { postReleaseOccupancy } from '@/api/mes'
 import StatusBadge from '@/components/mes/StatusBadge.vue'
 import SmartDispatchDialog from '@/components/mes/SmartDispatchDialog.vue'
 
@@ -69,7 +67,6 @@ const smartVisible = ref(false)
 const smartPlanId = ref('')
 const smartManual = ref(false)
 const smartIntent = ref('dispatch')
-const releasing = ref(false)
 
 const pendingWo = computed(() => mes.pendingDispatchWorkOrders)
 const assignedCount = computed(() => mes.dispatches.filter((d) => d.status === '已分配').length)
@@ -98,29 +95,6 @@ watch(() => route.query.workOrderId, (id) => { if (id) openManualDispatch(String
 
 async function refresh() {
   try { await mes.hydrateForPage() } catch { /* ignore */ }
-}
-
-async function releaseOccupancy() {
-  try {
-    await ElMessageBox.confirm(
-      '将结束所有在途派工，并把运行中设备恢复为空闲。操作员将不再被占用。是否继续？',
-      '释放设备与人员占用',
-      { type: 'warning', confirmButtonText: '确认释放', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
-  releasing.value = true
-  try {
-    const res = await postReleaseOccupancy()
-    const after = res?.after || {}
-    ElMessage.success(`已释放：在途派工 ${res?.dispatchCompleted ?? 0} 条，设备恢复空闲 ${res?.equipmentSetIdle ?? 0} 台（当前运行中 ${after.runningEquipment ?? 0} 台）`)
-    await refresh()
-  } catch (e) {
-    ElMessage.error(e?.message || '释放失败')
-  } finally {
-    releasing.value = false
-  }
 }
 
 function openAutoDispatch() {

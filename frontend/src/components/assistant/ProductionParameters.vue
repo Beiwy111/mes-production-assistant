@@ -3,11 +3,13 @@ import { computed } from 'vue'
 import OperatorAvatar from './OperatorAvatar.vue'
 const props = defineProps({ values: { type: Object, required: true }, operatorOptions: { type: Array, default: () => [] }, editable: Boolean, busy: Boolean })
 defineEmits(['operator-change'])
-const visibleValues = computed(() => Object.fromEntries(Object.entries(props.values).filter(([key]) => !['portfolioInputs','planning'].includes(key) && !(props.values.portfolioInputs && ['schedules','orderId'].includes(key)))))
+const visibleValues = computed(() => Object.fromEntries(Object.entries(props.values).filter(([key]) => !['portfolioInputs','planning','inventoryChoice','reviewVersion'].includes(key) && !(props.values.portfolioInputs && ['schedules','orderId'].includes(key)))))
 const candidates = row => props.operatorOptions.filter(option => option.processStep === row.processStep)
 
 const dispatchColumns = [['processStep','工序'],['recommendedOperatorName','操作员'],['activeLoad','在手任务'],['equipmentName','设备'],['planQty','数量'],['recommendReason','安排依据'],['conflictSummary','需留意']]
 const labels = {
+  taskId: '入库任务', slotCode: '库位编码', slotLabel: '存放位置', barcodeNo: '入库条码', batchNo: '批次',
+  fulfillment: '履约方式', stockQty: '本次拟用库存',
   conflictSummary: '需留意',
   preparePlan: '同时发布并提交计划', executionSteps: '本次确认执行内容', idleOnly: '人员选择', availability: '人员状态', notificationStatus: '任务送达状态',
   id: '编号', planId: '计划编号', orderId: '订单编号', dispatchId: '派工编号', workOrderId: '工单编号',
@@ -31,6 +33,7 @@ const labels = {
 function display(key, value) {
   if (value == null || value === '') return '—'
   if (typeof value === 'boolean') return value ? '是' : '否'
+  if (key === 'fulfillment') return ({ STOCK_FIRST:'库存优先', STOCK_ONLY:'全部使用库存', MIXED:'部分库存 + 部分新生产', NEW_PRODUCTION:'全部新生产' })[value] || value
   if (key === 'idleOnly') return value === 'true' ? '只安排无在手任务人员' : '无任务人员优先，可追加待接收队列'
   if (key === 'action') return ({ pass: '通过', reject: '驳回', supplement: '要求补充', defer: '暂缓' })[value] || value
   if (key === 'schedulingMode') return ({ BALANCE: '负载均衡', DELIVERY: '交期优先', COST: '成本优先' })[value] || value

@@ -187,6 +187,7 @@ def test_http_contract_auth_scope_background_worker_and_source_download(tmp_path
     public, private = 'public-key-12345678901234567890', 'private-key-12345678901234567890'
     path = '/internal/ingestion/jobs'
     public_auth, auth = ({'Authorization': 'Bearer ' + key} for key in (public, private))
+    auth['X-Knowledge-Owner']='1'
     with TestClient(create_app(Mock(), public, ingestion=jobs, ingestion_key=private)) as http:
         for headers in [{}, public_auth]:
             assert http.get(path, headers=headers).status_code == 401

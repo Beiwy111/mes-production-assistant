@@ -79,6 +79,6 @@ try:
     report['passed']=True
 finally:
     db.rollback();db.close()
-    out=root/'docs/ui-verification/shared-resource-risk';out.mkdir(parents=True,exist_ok=True)
+    out=root/'frontend/node_modules/.cache/mes/ui-verification/shared-resource-risk';out.mkdir(parents=True,exist_ok=True)
     (out/'integration.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 print(json.dumps(report,ensure_ascii=False))

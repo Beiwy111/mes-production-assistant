@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { renderWorkbenchMarkdown } from '@/utils/workbenchMarkdown'
 import { createTextStreamBuffer } from '@/utils/textStreamBuffer.js'
+import { linkKnowledgeCitations } from '@/utils/knowledgeCitationLinks'
 
-const props = withDefaults(defineProps<{ content?: string; streaming?: boolean; smooth?: boolean; stopped?: boolean; cursor?: boolean }>(),
+const props = withDefaults(defineProps<{ content?: string; streaming?: boolean; smooth?: boolean; stopped?: boolean; cursor?: boolean; citations?: Array<{id:string;ref:string;title:string}> }>(),
   { content: '', streaming: false, smooth: false, stopped: false, cursor: true })
-const emit = defineEmits<{ progress: [] }>()
+const emit = defineEmits<{ progress: []; citation: [ref:string] }>()
 const reduced = ref(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
 const hidden = ref(typeof document !== 'undefined' && document.hidden)
 const displayedText = ref(props.streaming && props.smooth && !reduced.value ? '' : props.content)
@@ -23,8 +24,10 @@ const motionChanged = () => { reduced.value = Boolean(media?.matches) }
 const visibilityChanged = () => { hidden.value = document.hidden }
 onMounted(() => { media?.addEventListener('change', motionChanged); document.addEventListener('visibilitychange', visibilityChanged) })
 onBeforeUnmount(() => { buffer.dispose(); media?.removeEventListener('change', motionChanged); document.removeEventListener('visibilitychange', visibilityChanged) })
-const html = computed(() => renderWorkbenchMarkdown(displayedText.value))
+const html = computed(() => linkKnowledgeCitations(renderWorkbenchMarkdown(displayedText.value),props.citations,typeof document==='undefined'?null:document))
 async function copyCode(event: MouseEvent) {
+  const citation=(event.target as HTMLElement)?.closest('button.knowledge-citation') as HTMLElement | null
+  if(citation?.dataset.knowledgeRef && props.citations?.some(source=>source.ref===citation.dataset.knowledgeRef)) { emit('citation',citation.dataset.knowledgeRef);return }
   const button = (event.target as HTMLElement)?.closest('button.copy-code')
   const code = button?.closest('figure')?.querySelector('pre code')
   if (!button || !code) return
@@ -51,6 +54,7 @@ const showCursor = computed(() => props.smooth && props.cursor && pending.value 
 @keyframes answer-caret { 0%,100% { opacity:1; } 50% { opacity:.2; } }
 @media (prefers-reduced-motion:reduce) { .workbench-markdown::after,.workbench-markdown :deep(*)::after { animation:none !important; } }
 .workbench-markdown { line-height:1.7; }
+.workbench-markdown :deep(.knowledge-citation){border:0;border-radius:4px;background:#edf3fb;color:#315e9e;padding:1px 4px;font:inherit;cursor:pointer}.workbench-markdown :deep(.knowledge-citation:focus-visible){outline:2px solid #315e9e}
 .workbench-markdown :deep(.code-block) { margin:14px 0; border:1px solid var(--aw-border); border-radius:var(--mes-radius-md); overflow:hidden; }
 .workbench-markdown :deep(.code-block figcaption) { display:flex; justify-content:space-between; align-items:center; padding:7px 12px; background:var(--aw-panel); border-bottom:1px solid var(--aw-border); font:500 12px var(--aw-font-mono); color:var(--aw-muted); }
 .workbench-markdown :deep(.code-block button) { background:transparent; border:none; color:var(--mes-accent); cursor:pointer; font:400 12px var(--aw-font-sans); }

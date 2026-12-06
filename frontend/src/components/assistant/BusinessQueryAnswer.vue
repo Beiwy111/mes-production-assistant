@@ -16,11 +16,12 @@ const cellText = (value: unknown) => value !== null && typeof value === 'object'
 </script>
 
 <template>
-  <section v-if="snapshot.tables.length || snapshot.unavailable" class="business-answer" aria-label="业务查询结果">
+  <section v-if="snapshot.tables.length || snapshot.notices.length || snapshot.unavailable" class="business-answer" aria-label="业务查询结果">
     <component :is="collapsible(table.key) ? 'details' : 'div'" v-for="table in snapshot.tables" :key="table.key" class="business-result">
       <summary v-if="collapsible(table.key)">{{ table.label }}{{ table.key === 'inspection-alarmRows' ? '（' + table.rows.length + ' 条）' : '' }}</summary>
       <h3 v-else-if="snapshot.tables.length > 1">{{ table.label }}</h3>
-      <p v-if="table.partial" class="business-notice">查询结果不完整或已截断，以下仅展示本次返回的全部明细，不能据此确定完整总数。</p>
+      <p v-if="table.displayLimited" class="business-note">符合条件共 {{ table.total }} 条，按查询限制本次展示 {{ table.rows.length }} 条。</p>
+      <p v-else-if="table.partial" class="business-notice">查询结果不完整或已截断，以下仅展示本次返回的全部明细，不能据此确定完整总数。</p>
       <p v-if="table.returned !== null && table.returned !== String(table.rows.length)" class="business-note">服务端报告返回 {{ table.returned }} 条；可展示明细 {{ table.rows.length }} 条。</p>
       <div v-if="table.rows.length" class="business-table-scroll" tabindex="0" :aria-label="`${table.label}，可左右滚动查看全部字段`">
         <table>

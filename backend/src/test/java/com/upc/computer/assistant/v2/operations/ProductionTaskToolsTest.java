@@ -1,5 +1,5 @@
 package com.upc.computer.assistant.v2.operations;
-import com.upc.computer.ai.action.AgentActionCatalog;
+import com.upc.computer.assistant.v2.action.AgentActionCatalog;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.mapper.*;
 import com.upc.computer.service.*;

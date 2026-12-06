@@ -21,21 +21,6 @@ ai:
   timeout-seconds: 120
   mock: false
 
-# MES 全局助手：文本问答复用原有 deepseek.*，ASR 仍复用 ai.*
-assistant:
-  confidence-threshold: 0.55
-  nlu:
-    mock: false
-    enabled: true
-    api-key: ${ASSISTANT_DEEPSEEK_API_KEY}
-    base-url: ${ASSISTANT_DEEPSEEK_API_URL:https://api.deepseek.com/v1/chat/completions}
-    model: deepseek-chat
-    max-tokens: 8192
-    timeout-seconds: 0
-  asr:
-    mock: false
-    model: qwen3-asr-flash
-
 # 通义千问（DashScope）— 质检报告 AI 生成
 qwen:
   enabled: true
@@ -49,22 +34,6 @@ qwen:
 spring:
   config:
     import: optional:classpath:application-local.yaml
-  autoconfigure:
-    exclude:
-      - org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration
-      - org.springframework.ai.model.chat.client.autoconfigure.ChatClientAutoConfiguration
-      - org.springframework.ai.model.tool.autoconfigure.ToolCallingAutoConfiguration
-      - org.springframework.ai.retry.autoconfigure.SpringAiRetryAutoConfiguration
-  # MES Agent 仅在 ai Profile 中启用，默认启动保持现有 AI 调用链不变。
-  ai:
-    model:
-      chat: none
-      embedding: none
-      image: none
-      moderation: none
-      audio:
-        speech: none
-        transcription: none
   mvc:
     async:
       request-timeout: 0
@@ -127,15 +96,3 @@ server:
 auth:
   jwt-secret: ${MES_JWT_SECRET}
   jwt-expire-hours: 24
-
-mes:
-  workbench-chat:
-    api:
-      base-url: ${MES_CHAT_API_BASE_URL:${deepseek.api-url}}
-      model: ${MES_CHAT_API_MODEL:${deepseek.model}}
-      api-key: ${MES_CHAT_API_KEY:${deepseek.api-key:}}
-    local:
-      base-url: ${MES_CHAT_LOCAL_BASE_URL:http://127.0.0.1:11434/v1}
-      model: ${MES_CHAT_LOCAL_MODEL:}
-      api-key: ${MES_CHAT_LOCAL_API_KEY:}
-    knowledge-key: ${MES_KNOWLEDGE_API_KEY:}

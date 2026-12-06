@@ -14,6 +14,8 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockMultipartFile;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -78,6 +80,85 @@ class WorkbenchImageControllerTest {
         when(detector.detect(any())).thenReturn(Map.of("rawResultValid",true,"mock",false,"count",1));
         assertTrue(api.ask("Bearer local",picture(),"检查屏幕","auto").getData().get("answer").contains("1 处划痕候选"));
         verify(detector).detect(any());
+    }
+    @Test void explicitScreenDetectionDoesNotRequireTheWordScratchOrVisualClassification() throws Exception {
+        var api=controller(vision,detector);
+        when(detector.detect(any())).thenReturn(Map.of("rawResultValid",true,"mock",false,"count",0));
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenReturn("reading");
+        when(vision.extractJson("reading")).thenReturn("{\"screen\":false,\"answer\":\"显示器产品照片\"}");
+        for (String question: java.util.List.of("帮我检测这个屏幕照片", "检查一下这台显示器", "请检验这个显示屏")) {
+            var result=api.ask("Bearer local",picture(),question,"auto").getData();
+            assertEquals("0",result.get("detectionCount"),question);
+            assertTrue(result.get("answer").contains("画面观察"));
+        }
+        verify(detector,times(3)).detect(any());
+    }
+    @Test void softwareScreenshotsDoNotForceScreenInspection() throws Exception {
+        var api=controller(vision,detector);
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenReturn("reading");
+        when(vision.extractJson("reading")).thenReturn("{\"screen\":false,\"answer\":\"这是软件报错截图\"}");
+        api.ask("Bearer local",picture(),"帮我检查屏幕截图里的报错","auto");
+        verifyNoInteractions(detector);
+    }
+    @ParameterizedTest
+    @ValueSource(strings={"帮我对以上屏幕照片用YOLO去质检", "YOLO", "请用 yolo 质检", "用YOLOv8检测这张照片",
+            "屏幕质检", "请对显示屏品检", "帮我做显示器外观检测"})
+    void explicitInspectionReturnsDetectorEvidenceEvenWhenVisionSaysNotScreen(String question) throws Exception {
+        var api=controller(vision,detector);
+        var file=picture();
+        when(detector.detect(file)).thenReturn(Map.of("rawResultValid",true,"mock",false,"count",1));
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenReturn("reading");
+        when(vision.extractJson("reading")).thenReturn("{\"screen\":false,\"answer\":\"照片中有浅色斑点\"}");
+        var result=api.ask("Bearer local",file,question,"auto").getData();
+        assertEquals("1",result.get("detectionCount"),question);
+        assertTrue(result.get("answer").contains("YOLO 检出 1 处划痕候选"));
+        verify(detector).detect(file);
+    }
+    @Test void explicitYoloInspectionSurvivesUnavailableVision() throws Exception {
+        var api=controller(vision,detector);
+        var file=picture();
+        when(detector.detect(file)).thenReturn(Map.of("rawResultValid",true,"mock",false,"count",0));
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenThrow(new java.io.IOException("unavailable"));
+        var result=api.ask("Bearer local",file,"帮我对以上屏幕照片用YOLO去质检","auto").getData();
+        assertEquals("0",result.get("detectionCount"));
+        assertTrue(result.get("answer").contains("YOLO 未检出划痕候选框"));
+        assertFalse(result.containsKey("annotatedImage"));
+        verify(detector).detect(file);
+    }
+    @Test void preparedQualityImageFeedsDetectorWhileOriginalFeedsVision() throws Exception {
+        var api=controller(vision,detector);
+        var original=picture();
+        var jpeg=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(100,100,BufferedImage.TYPE_INT_RGB),"jpg",jpeg);
+        var prepared=new MockMultipartFile("detectionFile","shape.jpg","image/jpeg",jpeg.toByteArray());
+        when(detector.detect(any())).thenAnswer(call -> Map.of("rawResultValid",true,"mock",false,"count",
+                java.util.Arrays.equals(((org.springframework.web.multipart.MultipartFile)call.getArgument(0)).getBytes(),prepared.getBytes())?1:0));
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenReturn("reading");
+        when(vision.extractJson("reading")).thenReturn("{\"screen\":true,\"answer\":\"屏幕照片\"}");
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(api).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/assistant-v2/images/ask")
+                .file(original).file(prepared).param("question","YOLO 质检").header("Authorization","Bearer local"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.detectionCount").value("1"));
+        verify(vision).callWorkbenchVision(org.mockito.AdditionalMatchers.aryEq(VisionImageUtil.prepare(original.getBytes(),"png")),eq("image/png"),anyString());
+    }
+    @Test void malformedPreparedImageCannotReachDetector() throws Exception {
+        var api=controller(vision,detector);
+        when(detector.detect(any())).thenReturn(Map.of("rawResultValid",true,"mock",false,"count",0));
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(api)
+            .setControllerAdvice(new com.upc.computer.common.GlobalExceptionHandler()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/assistant-v2/images/ask")
+                .file(picture()).file(new MockMultipartFile("detectionFile","fake.jpg","image/jpeg",new byte[]{1,2,3}))
+                .param("question","YOLO").param("mode","screen").header("Authorization","Bearer local"))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value(400));
+        verifyNoInteractions(detector,vision);
+    }
+    @Test void yoloSoftwareScreenshotQuestionsDoNotForcePhysicalScratchInspection() throws Exception {
+        var api=controller(vision,detector);
+        when(vision.callWorkbenchVision(any(),anyString(),anyString())).thenReturn("reading");
+        when(vision.extractJson("reading")).thenReturn("{\"screen\":false,\"answer\":\"这是 YOLO 软件报错截图\"}");
+        var result=api.ask("Bearer local",picture(),"帮我检查 YOLO 软件截图里的报错","auto").getData();
+        assertFalse(result.containsKey("detectionCount"));
+        verifyNoInteractions(detector);
     }
     @Test void zeroScratchBoxesStillInterpretsVisibleMarksAndSuggestsADiscriminatingCheck() throws Exception {
         var api=controller(vision,detector);

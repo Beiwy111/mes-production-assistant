@@ -14,6 +14,12 @@ if (Test-Path -LiteralPath $knowledgeConfig -PathType Leaf) {
     }
 }
 # Scope the local Neo4j credentials to this sidecar process only.
+$ingestionConfig = Join-Path $PSScriptRoot '.env.ingestion.local'
+if (Test-Path -LiteralPath $ingestionConfig -PathType Leaf) {
+    foreach ($line in [IO.File]::ReadAllLines($ingestionConfig)) {
+        if ($line.StartsWith('MES_KNOWLEDGE_INGESTION_API_KEY=')) { $config['MES_KNOWLEDGE_INGESTION_API_KEY'] = $line.Substring('MES_KNOWLEDGE_INGESTION_API_KEY='.Length) }
+    }
+}
 $graphConfig = Join-Path $PSScriptRoot '.env.neo4j.local'
 if (Test-Path -LiteralPath $graphConfig) {
     foreach ($line in [IO.File]::ReadAllLines($graphConfig)) {

@@ -1,5 +1,6 @@
 """Validate public claims against the exact active vector evidence before indexing."""
 import re
+from .alignment import align_entities
 
 KINDS = {'DefectConcept', 'Method'}
 RELATIONS = {'DETECTS', 'USES', 'CLASSIFIES'}
@@ -50,6 +51,7 @@ def prepare_graph(catalog, manifest, chunks):
             raise ValueError('Claim lacks matching page, version and source quote: ' + claim['id'])
         claims.append({**claim, 'evidence_chunk_ids': sorted(evidence)[:2], 'scope': 'RESEARCH_ONLY'})
         seen.add(claim['id'])
+    entities = align_entities(entities, scope='public:display_reference', release_id=manifest['release_id'])
     return {'entities': entities, 'claims': claims, 'chunks': chunks, 'documents': manifest['documents']}
 
 

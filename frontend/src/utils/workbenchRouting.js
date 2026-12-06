@@ -1,6 +1,7 @@
 /** Fast path only for explicit read questions. Authorization and intent still belong to the server/Supervisor. */
 export function prefersReadOnlyQuery(text, { canQuery = false } = {}) {
   if (!canQuery || typeof text !== 'string') return false
+  if (/私有(?:知识|资料)?库|我的知识库|私库|上传.{0,8}(?:资料|文档|文件)|入库资料|内部知识库|GraphRAG/i.test(text) && !/删除|替换|重新上传/.test(text)) return true
   if (/^(?:(?:WO[\w-]+|\d+)(?:这个订单|这张工单|这个工单)?)?(?:工单)?(?:现在)?(?:派给谁了|派工了吗|哪道工序没做完|同批有没有质检异常)[？?。]?$/.test(text.trim())) return true
   if (/下单|订购|采购|购买|下\s*\d+\s*台|新增|新建|修改|更改|改成|取消|删除|提交|保存|派工|排产|安排.*(?:干|做|生产)|收货|地址|备注/.test(text)) return false
   if (/^(?:你好|您好|hello|hi)(?:[，,。！!\s]|$)|介绍(?:一下)?(?:你的|助手的)?功能|你(?:能|可以)(?:做|帮)/i.test(text.trim())) return true
@@ -27,6 +28,12 @@ export function entryContext(messages) {
 // The server still resolves the role, validates inputs and requires a separate confirmation.
 export function productionPreviewIntent(text, previous) {
   if (typeof text !== 'string') return false
+  if (!/查询|查看|怎么|如何|为什么|不要|取消|资料|知识|文件/.test(text) && /成品入库|成品.{0,5}(?:存入|入仓)|办理入库/.test(text)) return true
+  if (previous?.productionFlow?.actionCode === 'confirmInbound' && ['NEEDS_INPUT','PENDING'].includes(previous.productionFlow.status) && !/查询|查看|多少|为什么|不要|取消/.test(text) && /IN[0-9_-][\w-]*|FG[-_][\w-]+/i.test(text)) return true
+  if (previous?.productionFlow?.actionCode === 'saveProductionPlan' &&
+      ['NEEDS_INPUT','PENDING','COMPLETED'].includes(previous.productionFlow.status) &&
+      !/查询|查看|多少|怎么|为什么|不要|取消|天气|[?？]/.test(text) &&
+      /(?:新生产|生产)\s*\d+\s*台|(?:用|使用|调用)\s*(?:现有|成品)?库存\s*\d+\s*台|(?:全部用|全用|都用)库存|部分.*新生产/.test(text)) return true
   if (previous?.productionFlow?.taskManaged &&
       /^(?:那就|选择|选|我要|我选|按)?(?:全部|全量|重新)?(?:新生产|新投产|重新生产)(?:吧|[。！!])?$/.test(text.trim())) return true
   if (previous?.productionFlow?.taskManaged && /^(?:继续|接着|回到刚才|改为|改成|调整|换成|就按|选第|用第|那就|按刚才)/.test(text.trim()) &&

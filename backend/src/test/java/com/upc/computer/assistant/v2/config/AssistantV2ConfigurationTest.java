@@ -128,7 +128,7 @@ class AssistantV2ConfigurationTest {
     }
 
     @Test
-    void componentScanningTheFoundationDoesNotActivateRuntimeBeans() {
+    void scanningTheAccessLayerDoesNotActivateDifyRuntimeBeans() {
         new ApplicationContextRunner().withUserConfiguration(ModuleScan.class).run(context -> {
             assertThat(context).hasNotFailed().hasSingleBean(AssistantV2Properties.class)
                     .doesNotHaveBean(AssistantV2Configuration.EnabledFoundation.class);
@@ -149,7 +149,7 @@ class AssistantV2ConfigurationTest {
                 .run(context -> assertThat(context).hasNotFailed()
                         .hasSingleBean(com.upc.computer.assistant.v2.application.AssistantFacade.class)
                         .hasSingleBean(com.upc.computer.assistant.v2.api.AssistantRunController.class)
-                        .doesNotHaveBean(com.upc.computer.ai.service.AgentService.class));
+                        .doesNotHaveBean("agentService"));
     }
 
     @Test
@@ -214,14 +214,7 @@ class AssistantV2ConfigurationTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    // The optional foundation is isolated from MES-owned chat, order, vision and
-    // production execution modules, which have their own database/context tests.
-    @ComponentScan(basePackages = {
-            "com.upc.computer.assistant.v2.config",
-            "com.upc.computer.assistant.v2.api",
-            "com.upc.computer.assistant.v2.application",
-            "com.upc.computer.assistant.v2.security"
-    })
+    @ComponentScan({"com.upc.computer.assistant.v2.config", "com.upc.computer.assistant.v2.api"})
     static class ModuleScan {
     }
 }

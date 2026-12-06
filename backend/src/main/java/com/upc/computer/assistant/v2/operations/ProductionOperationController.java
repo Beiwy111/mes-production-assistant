@@ -1,6 +1,6 @@
 package com.upc.computer.assistant.v2.operations;
 
-import com.upc.computer.ai.action.AgentActionPlanService;
+import com.upc.computer.assistant.v2.action.AgentActionPlanService;
 import com.upc.computer.assistant.v2.orders.OrderSessionGuard;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.common.Result;

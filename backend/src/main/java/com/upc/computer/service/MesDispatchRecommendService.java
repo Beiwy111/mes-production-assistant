@@ -16,6 +16,13 @@ import java.util.stream.Collectors;
  */
 @Service
 public class MesDispatchRecommendService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private CoreReviewVersions reviewVersions;
+
+
+    static boolean isUnavailableForProduction(Equipment equipment) {
+        return equipment == null || Set.of("FAULT", "MAINTENANCE", "MAINTAINING", "SCRAPPED")
+                .contains(Objects.toString(equipment.getStatus(), ""));
+    }
 
     private static final List<String> ACTIVE_DISPATCH_STATUS = List.of(
             "ASSIGNED", "ACCEPTED", "PRODUCING", "RUNNING");
@@ -94,6 +101,7 @@ public class MesDispatchRecommendService {
     }
 
     private Map<String,Object> recommend(String planNo, boolean draftPreview, Map<String,String> overrides, Set<String> excluded, boolean idleOnly) {
+        String revision=reviewVersions!=null?reviewVersions.current():null;
         ProductionPlan plan = findPlanByNo(planNo);
         if (plan == null) {
             throw new BusinessException("计划不存在：" + planNo);
@@ -129,6 +137,7 @@ public class MesDispatchRecommendService {
         result.put("planQuantity", planQty);
         result.put("recommendations", recommendations);
         result.put("hasWorkOrder", wo != null);
+        if (reviewVersions!=null) {reviewVersions.requireCurrent(revision);result.put("reviewVersion",revision);}
         result.put("summary", String.format("计划 %s 共 %d 道工序，已生成智能派工推荐",
                 planNo, recommendations.size()));
         result.put("productionStageCount", ProductionWorkshopCatalog.PRODUCTION_STAGES.size());
@@ -573,7 +582,7 @@ public class MesDispatchRecommendService {
 
         List<Equipment> candidates = allEquipment.stream()
                 .filter(e -> equipType.isEmpty() || equipType.equals(e.getEquipmentType()))
-                .filter(e -> !"FAULT".equals(e.getStatus()) && !"MAINTENANCE".equals(e.getStatus()))
+                .filter(e -> !isUnavailableForProduction(e))
                 .sorted(Comparator
                         .comparing((Equipment e) -> busyEquipIds.contains(e.getEquipmentId()))
                         .thenComparing(e -> !"IDLE".equals(e.getStatus()))
@@ -724,6 +733,7 @@ public class MesDispatchRecommendService {
 
     /** 从数据库读取计划关联订单、工艺路线、交期 */
     public Map<String, Object> loadPlanContext(String planNo) {
+        String revision=reviewVersions!=null?reviewVersions.current():null;
         ProductionPlan plan = findPlanByNo(planNo);
         if (plan == null) {
             throw new BusinessException(404,"计划不存在：" + planNo + "；未保存的排程方案没有计划编号，请先按订单核对");
@@ -765,6 +775,7 @@ public class MesDispatchRecommendService {
         ctx.put("processRoute", steps);
         ctx.put("workOrderId", wo != null ? wo.getWorkOrderNo() : "");
         ctx.put("hasWorkOrder", wo != null);
+        if(reviewVersions!=null) {reviewVersions.requireCurrent(revision);ctx.put("reviewVersion",revision);}
         return ctx;
     }
 
@@ -842,7 +853,7 @@ public class MesDispatchRecommendService {
             if (!equipCode.isBlank() && !"null".equals(equipCode) && (eq == null || !equipCode.equals(eq.getEquipmentCode()))) {
                 conflicts.add(conflict("danger", "unknown_equipment", "设备不可用", equipCode + " 未匹配到指定设备"));
             } else if (eq != null) {
-                if ("FAULT".equals(eq.getStatus()) || "MAINTENANCE".equals(eq.getStatus())) {
+                if (isUnavailableForProduction(eq)) {
                     conflicts.add(conflict("danger", "equipment_fault", "设备故障", eq.getEquipmentName() + " 不可用"));
                 }
                 if (!usedEquipCodes.add(eq.getEquipmentCode())) {

@@ -76,6 +76,6 @@ try:
     report['passed']=True
 finally:
     db.rollback();db.close()
-    out=root/'docs/ui-verification/p0-access';out.mkdir(parents=True,exist_ok=True)
+    out=root/'frontend/node_modules/.cache/mes/ui-verification/p0-access';out.mkdir(parents=True,exist_ok=True)
     (out/'integration.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 print(json.dumps({'checks':len(report['checks']),'passed':report.get('passed',False),'riskRows':report.get('riskRows'),'dispatchRows':report.get('dispatchRows')},ensure_ascii=False))

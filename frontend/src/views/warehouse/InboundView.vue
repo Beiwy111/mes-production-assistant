@@ -47,6 +47,7 @@
       </el-alert>
     </template>
     <template #detail-extra>
+      <el-alert v-if="selected?.verificationRequired" type="warning" :closable="false" :title="selected.verificationHint" />
       <div v-if="selected?.status === '待入库'" class="inbound-slot">
         <div class="inbound-slot__head">
           <span class="inbound-slot__label">存放库位</span>
@@ -61,7 +62,7 @@
         type="primary"
         size="small"
         :loading="confirming"
-        :disabled="!selectedSlot"
+        :disabled="!selectedSlot || selected.verificationRequired"
         @click="confirm"
       >确认入库</el-button>
       <el-button v-if="selected" type="danger" size="small" plain @click="removeInbound(selected)">删除任务</el-button>

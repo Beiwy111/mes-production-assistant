@@ -43,8 +43,13 @@ class GraphStore:
                     if entity['kind'] not in {'Method', 'DefectConcept'}:
                         raise ValueError('Unexpected graph entity kind')
                     tx.run('CREATE (e:GraphNode:Entity:'+entity['kind']+' {key:$key, graph_release:$g, '
-                           'entity_id:$id, name:$name, kind:$kind, aliases:$aliases, domain:"display_reference"})',
-                           key=generation+':entity:'+entity['id'], g=generation, **entity).consume()
+                           'entity_id:$id, name:$name, kind:$kind, aliases:$aliases, domain:"display_reference"}) '
+                           'SET e.canonical_id=$canonical, e.alignment_status=$status, '
+                           'e.alignment_scope=$scope, e.source_entity_ids=$sources',
+                           key=generation+':entity:'+entity['id'], g=generation,
+                           canonical=entity.get('canonical_id'), status=entity.get('alignment_status'),
+                           scope=entity.get('alignment_scope'), sources=entity.get('source_entity_ids', [entity['id']]),
+                           **{k: entity[k] for k in ('id', 'name', 'kind', 'aliases')}).consume()
                 for claim in bundle['claims']:
                     props = {k: claim[k] for k in ('id', 'relation', 'statement', 'document_id', 'document_version',
                              'page', 'quote', 'review_status', 'authority_type', 'scope')}
@@ -85,6 +90,10 @@ class GraphStore:
             'RETURN c.id AS claim_id, c.statement AS statement, c.relation AS relation, c.quote AS quote, '
             'c.document_id AS document_id, c.document_version AS document_version, c.page AS page, '
             's.entity_id AS subject_id, s.name AS subject_name, o.entity_id AS object_id, o.name AS object_name, '
+            's.canonical_id AS subject_canonical_id, o.canonical_id AS object_canonical_id, '
+            's.source_entity_ids AS subject_source_entity_ids, o.source_entity_ids AS object_source_entity_ids, '
+            's.alignment_status AS subject_alignment_status, o.alignment_status AS object_alignment_status, '
+            's.alignment_scope AS subject_alignment_scope, o.alignment_scope AS object_alignment_scope, '
             'collect(DISTINCT ch.chunk_id) AS evidence_chunk_ids ORDER BY claim_id LIMIT 201',
             g=generation, v=vector_release, docs=sorted(allowed_documents))
         if len(rows) > 200 or not self.readonly():
@@ -94,6 +103,13 @@ class GraphStore:
     def claims(self, generation, vector_release, roots, allowed_documents, max_paths=8):
         if not self.readonly():
             raise RuntimeError('Graph is in a maintenance window')
+        equivalents = self._read(
+            'MATCH (a:Entity {graph_release:$g,domain:"display_reference",alignment_status:"EXACT_NORMALIZED"}), '
+            '(b:Entity {graph_release:$g,domain:"display_reference",alignment_status:"EXACT_NORMALIZED"}) '
+            'WHERE a.entity_id IN $roots AND a.canonical_id IS NOT NULL AND a.canonical_id=b.canonical_id '
+            'AND a.kind=b.kind AND a.alignment_scope="public:display_reference" '
+            'AND b.alignment_scope=a.alignment_scope RETURN DISTINCT b.entity_id AS id LIMIT 100', g=generation, roots=roots)
+        roots = sorted(set(roots) | {row['id'] for row in equivalents})
         # Two bounded logical hops, never an unbounded variable-length path.
         adjacent = self._read('MATCH (s:Entity)-[:SUBJECT_OF]->(c:Claim)-[:OBJECT]->(o:Entity) '
             'WHERE c.graph_release=$g AND c.vector_release=$v AND c.domain="display_reference" '
@@ -112,6 +128,10 @@ class GraphStore:
             'RETURN c.id AS claim_id, c.statement AS statement, c.relation AS relation, c.quote AS quote, '
             'c.document_id AS document_id, c.document_version AS document_version, c.page AS page, '
             's.entity_id AS subject_id, s.name AS subject_name, o.entity_id AS object_id, o.name AS object_name, '
+            's.canonical_id AS subject_canonical_id, o.canonical_id AS object_canonical_id, '
+            's.source_entity_ids AS subject_source_entity_ids, o.source_entity_ids AS object_source_entity_ids, '
+            's.alignment_status AS subject_alignment_status, o.alignment_status AS object_alignment_status, '
+            's.alignment_scope AS subject_alignment_scope, o.alignment_scope AS object_alignment_scope, '
             'evidence_chunk_ids,hops ORDER BY hops,claim_id LIMIT $limit',
             g=generation, v=vector_release, docs=allowed_documents, roots=roots, near=neighbors, limit=max_paths+1)
         if not self.readonly():

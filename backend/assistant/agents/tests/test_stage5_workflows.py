@@ -2,6 +2,24 @@ import importlib.util
 from pathlib import Path
 import pytest
 
+
+@pytest.mark.parametrize('role', ['SUP', 'ORDER', 'SUPPLY', 'PRODUCTION', 'QUALITY', 'EQUIPMENT', 'AFTERSALES'])
+def test_input_code_returns_exactly_its_declared_dify_outputs(role):
+    m = builder()
+    providers = {key: key.lower() for key in m.TOOLS}
+    providers['KNOWLEDGE'] = 'knowledge'
+    graph = m.build(role, providers)['workflow']['graph']
+    node = next(item['data'] for item in graph['nodes'] if item['id'] == 'input_node')
+    namespace = {}
+    exec(node['code'], namespace)
+    arguments = {'run_ref': '11111111-1111-1111-1111-111111111111', 'goal': '查看本次任务'}
+    if role in {'QUALITY', 'EQUIPMENT'}:
+        arguments['task_ref'] = None
+    result = namespace['main'](**arguments)
+    # Dify CodeNode rejects undeclared output keys, including unused optional ones.
+    assert set(result) == set(node['outputs'])
+    assert all(isinstance(value, str) for value in result.values())
+
 BASE = Path(__file__).resolve().parents[1]
 
 def builder():
@@ -63,3 +81,48 @@ def test_order_intake_branch_is_optional_isolated_and_keeps_existing_read_chain(
     assert nodes['intake_end']['outputs'][0]['variable']=='order_intake_json'
     edges.append({'source':'intake_result','target':'context_http'})
     with pytest.raises(ValueError):m.validate_workflow('SUP',graph)
+
+
+@pytest.mark.parametrize('role,reads',[('QUALITY', ('context_http', 'research_http')),
+                                       ('EQUIPMENT', ('context_http',))])
+def test_followup_workflows_pass_the_validated_task_reference_through_all_runtime_calls(role, reads):
+    m = builder()
+    graph = m.build(role, {'KNOWLEDGE': 'test-provider'})['workflow']['graph']
+    nodes = {n['id']: n['data'] for n in graph['nodes']}
+    params = {v['variable']: v for v in nodes['start_node']['variables']}
+    assert params['task_ref']['required'] is False
+    assert params['task_ref']['max_length'] == 36
+    assert {'task_ref', 'task_payload'} <= set(nodes['input_node']['outputs'])
+    for node in reads:
+        assert nodes[node]['body']['data'][0]['value'] == '{{#input_node.task_payload#}}'
+    for node in ('context_node', 'complete_body', 'result_node'):
+        assert {'variable': 'task_ref', 'value_selector': ['input_node', 'task_ref']} in nodes[node]['variables']
+    nodes[reads[0]]['body']['data'][0]['value'] = '{}'
+    with pytest.raises(ValueError):
+        m.validate_workflow(role, graph)
+
+
+def test_natural_dispatch_waits_for_followup_or_registers_timeout_before_finalization():
+    m = builder()
+    graph = m.build('SUP', {role: 'test-provider' for role in m.ROLE_NAMES})['workflow']['graph']
+    nodes = {n['id']: n for n in graph['nodes']}
+    outgoing = {}
+    for edge in graph['edges']:
+        outgoing.setdefault(edge['source'], {})[edge['sourceHandle']] = edge['target']
+    assert outgoing['agent_node'] == {'source': 'finalize_http'}
+    assert outgoing['wave3'] == {'source': 'followup_start_http'}
+    assert outgoing['followup_start_http'] == {'source': 'followup_start_status'}
+    assert outgoing['followup_start_status'] == {'source': 'followup_start_route'}
+    assert outgoing['followup_start_route'] == {'true': 'finalize_http', 'false': 'followup_loop'}
+    assert outgoing['followup_loop'] == {'source': 'followup_exit_route'}
+    assert outgoing['followup_exit_route'] == {'true': 'finalize_http', 'false': 'followup_timeout_http'}
+    assert outgoing['followup_timeout_http'] == {'source': 'finalize_http'}
+    assert 1 <= nodes['followup_loop']['data']['loop_count'] <= 60
+    observe = nodes['followup_observe_http']
+    assert observe['parentId'] == 'followup_loop'
+    assert observe['data']['method'] == 'get'
+    assert observe['data']['url'].endswith('/quality-followup/observe')
+    assert nodes['followup_timeout_http']['data']['url'].endswith('/quality-followup/timeout')
+    graph['edges'].append({'source': 'wave3', 'sourceHandle': 'source', 'target': 'finalize_http'})
+    with pytest.raises(ValueError):
+        m.validate_workflow('SUP', graph)

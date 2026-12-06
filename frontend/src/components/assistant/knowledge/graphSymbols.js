@@ -16,10 +16,16 @@ function shape(symbol) {
   return '<rect x="6" y="6" width="36" height="36" rx="'+(symbol === 'rect' ? 5 : 9)+'"/>'
 }
 const symbols = new Map()
-export function graphSymbol(type, selected) {
-  const key = type + Number(selected)
+export function graphSymbol(type, selected, tint) {
+  const key = type + Number(selected) + (tint || '')
   if (!symbols.has(key)) {
-    const { color, background, symbol } = nodeTypes[type] || nodeTypes.entity
+    const style = nodeTypes[type] || nodeTypes.entity
+    const color = tint || style.color, background = style.background, symbol = type === 'community' ? 'circle' : style.symbol
+    if (['entity', 'concept', 'community'].includes(type)) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="sphere" cx="32%" cy="24%" r="80%"><stop stop-color="white"/><stop offset=".35" stop-color="${color}" stop-opacity=".48"/><stop offset="1" stop-color="${color}" stop-opacity=".9"/></radialGradient><radialGradient id="glow"><stop stop-color="${color}" stop-opacity=".26"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient></defs><circle cx="32" cy="32" r="32" fill="url(#glow)"/><circle cx="32" cy="32" r="20" fill="url(#sphere)" stroke="${color}" stroke-opacity=".65"/><ellipse cx="27" cy="23" rx="9" ry="5" fill="white" opacity=".42"/>${type === 'community' ? `<ellipse cx="32" cy="32" rx="29" ry="25" transform="rotate(-28 32 32)" fill="none" stroke="${color}" stroke-opacity=".7"/>` : ''}${selected ? '<circle cx="32" cy="32" r="28" fill="none" stroke="#2457e6" stroke-width="1.5"/>' : ''}</svg>`
+      symbols.set(key,'image://data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg))
+      return symbols.get(key)
+    }
     const solid = type === 'document' || type === 'entity' || selected
     const halo = selected ? '<g transform="translate(-3.6 -3.6) scale(1.15)" fill="white" stroke="#163B85" stroke-width="1.4">'+shape(symbol)+'</g>' : ''
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="144" height="144">'+halo+

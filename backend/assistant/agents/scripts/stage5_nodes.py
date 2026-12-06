@@ -71,22 +71,99 @@ def planning_context(body, status_code, run_ref):
     data = trusted(body, status_code, run_ref)
     if data.get('queryMode') != 'NATURAL':
         return {'context':json.dumps({'queryMode':'LEGACY','workflowProfile':data.get('workflowProfile')})}
-    result = {k:data.get(k) for k in ['queryMode','userQuery','currentDate','dateTimezone','previousContext','scope','availableTools','capabilities']}
+    result = {k:data.get(k) for k in ['queryMode','userQuery','currentDate','dateTimezone','previousContext','scope','availableTools','capabilities','availableQueryFields']}
     previous = result.get('previousContext')
-    if isinstance(previous, dict) and isinstance(previous.get('businessSelection'), dict):
-        bound = previous['businessSelection']
-        result['previousContext'] = {**previous, 'businessSelection': {
-            'domain':bound['domain'], 'rowCount':len(bound['ids'])}}
+    if isinstance(previous, dict):
+        previous = dict(previous)
+        result['previousContext'] = previous
+        if isinstance(previous.get('businessSelection'), dict):
+            bound = previous['businessSelection']
+            previous['businessSelection'] = {'domain':bound['domain'], 'rowCount':len(bound['ids'])}
+        if isinstance(previous.get('querySelections'), dict):
+            previous['querySelections'] = {
+                domain: {'rowCount':len(bound.get('ids', [])), 'complete':bound.get('complete') is True}
+                for domain, bound in previous['querySelections'].items() if isinstance(bound, dict)}
     text = json.dumps(result, ensure_ascii=False)
-    if len(text) > 24000: raise ValueError('Planning context exceeds budget')
+    if len(text) > 48000: raise ValueError('Planning context exceeds budget')
     return {'context':text}
+
+
+def validate_query_spec(spec, plan):
+    """Validate transport structure; the backend owns catalog types and permissions."""
+    domains = {'ORDER','INVENTORY','PRODUCTION','QUALITY','EQUIPMENT','AFTERSALES','MAINTENANCE','ALARMS','STOCK_MOVEMENT'}
+    if not isinstance(spec,dict) or set(spec)!={'version','mode','queries','unresolved'}:
+        raise ValueError('Unexpected querySpec fields')
+    if len(json.dumps(spec,ensure_ascii=False))>16000: raise ValueError('querySpec exceeds budget')
+    if type(spec['version']) is not int or spec['version']!=1 or spec['mode'] not in ('NEW','REFINE','REPLACE'):
+        raise ValueError('Invalid querySpec version or mode')
+    queries, unresolved = spec['queries'], spec['unresolved']
+    if not isinstance(queries,list) or not 1<=len(queries)<=9: raise ValueError('Invalid query list')
+    if (not isinstance(unresolved,list) or len(unresolved)>32 or
+            any(not isinstance(item,str) or not 1<=len(item.strip())<=500 for item in unresolved)):
+        raise ValueError('Invalid unresolved conditions')
+    if any(plan[key] is not None for key in ('orderPk','orderNo','keyword')) or plan['period']!='CURRENT':
+        raise ValueError('Generic query cannot mix legacy scope filters')
+    def field(value):
+        if not isinstance(value,str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,79}',value):
+            raise ValueError('Invalid query field identifier')
+    def scalar(value):
+        return (isinstance(value,str) and 1<=len(value)<=500 or type(value) in (int,bool) or
+                type(value) is float and -float('inf')<value<float('inf'))
+    leaves = 0
+    def predicate(value, depth=0):
+        nonlocal leaves
+        if not isinstance(value,dict) or depth>5: raise ValueError('Invalid query predicate depth or shape')
+        keys = set(value)
+        if keys in ({'and'}, {'or'}):
+            children = next(iter(value.values()))
+            if not isinstance(children,list) or not 1<=len(children)<=32: raise ValueError('Invalid predicate group')
+            for child in children: predicate(child,depth+1)
+        elif keys=={'not'}:
+            predicate(value['not'],depth+1)
+        elif keys=={'field','op','value'}:
+            leaves += 1
+            if leaves>32: raise ValueError('Too many query predicates')
+            field(value['field'])
+            op, operand = value['op'], value['value']
+            if op in ('IS_NULL','NOT_NULL'):
+                if operand is not None: raise ValueError('Null predicate requires null value')
+            elif op in ('IN','NOT_IN','BETWEEN'):
+                if (not isinstance(operand,list) or not 1<=len(operand)<=16 or
+                        (op=='BETWEEN' and len(operand)!=2) or not all(scalar(item) for item in operand)):
+                    raise ValueError('Invalid list predicate value')
+            elif op not in ('EQ','NE','GT','GTE','LT','LTE','CONTAINS') or not scalar(operand):
+                raise ValueError('Invalid query operator or value')
+        else:
+            raise ValueError('Unexpected predicate fields')
+    selected = []
+    for query in queries:
+        if not isinstance(query,dict) or set(query)!={'domain','where','orderBy','limit'}:
+            raise ValueError('Unexpected query fields')
+        if not isinstance(query['domain'],str) or query['domain'] not in domains or query['domain'] in selected:
+            raise ValueError('Invalid or duplicate query domain')
+        selected.append(query['domain'])
+        if query['where'] is not None: predicate(query['where'])
+        if query['limit'] is not None and (type(query['limit']) is not int or not 1<=query['limit']<=500):
+            raise ValueError('Invalid query limit')
+        sorts = query['orderBy']
+        if not isinstance(sorts,list) or len(sorts)>3: raise ValueError('Invalid query sorting')
+        sort_fields = set()
+        for sort in sorts:
+            if not isinstance(sort,dict) or set(sort)!={'field','direction'} or sort['direction'] not in ('ASC','DESC'):
+                raise ValueError('Invalid query sort')
+            field(sort['field'])
+            if sort['field'] in sort_fields: raise ValueError('Duplicate query sort field')
+            sort_fields.add(sort['field'])
+    if set(plan['intents'])!=set(selected): raise ValueError('Query domains must match intents')
 
 
 def planning_body(text, context):
     if json.loads(context).get('queryMode') == 'LEGACY':
         return {'payload':json.dumps({'action':'LEGACY'}),'deliverable':'DIRECT'}
-    if not isinstance(text,str) or len(text)>8000: raise ValueError('Invalid planning result')
+    if not isinstance(text,str) or len(text)>24000: raise ValueError('Invalid planning result')
     cleaned = text.strip()
+    # Dify's DeepSeek adapter may wrap reasoning into text; only the final JSON is executable.
+    cleaned = re.sub(r'^<think>[\s\S]*?</think>\s*', '', cleaned, count=1, flags=re.I).strip()
     if cleaned.startswith('```') and cleaned.endswith('```'):
         cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned, flags=re.I)[:-3].strip()
     def unique(pairs):
@@ -95,28 +172,44 @@ def planning_body(text, context):
             if key in result: raise ValueError('Duplicate plan field')
             result[key]=value
         return result
-    plan=json.loads(cleaned,object_pairs_hook=unique)
+    def invalid_constant(value):
+        raise ValueError('Invalid nonfinite planning value')
+    plan=json.loads(cleaned,object_pairs_hook=unique,parse_constant=invalid_constant)
     deliverable=plan.pop('deliverable','DIRECT') if isinstance(plan,dict) else 'DIRECT'
     if deliverable not in ('DIRECT','COMPOSE'): raise ValueError('Invalid response format')
     fields={'action','intents','orderPk','orderNo','keyword','period','question'}
-    if not isinstance(plan,dict) or set(plan)!=fields: raise ValueError('Unexpected plan fields')
+    if not isinstance(plan,dict) or set(plan) not in (fields, fields|{'querySpec'}): raise ValueError('Unexpected plan fields')
     if plan['action'] not in {'QUERY','CLARIFY','UNSUPPORTED'}: raise ValueError('Invalid plan action')
-    if not isinstance(plan['intents'],list) or len(plan['intents'])>len(INTENTS) or any(i not in INTENTS for i in plan['intents']): raise ValueError('Invalid intents')
+    if not isinstance(plan['intents'],list) or len(plan['intents'])>len(INTENTS) or any(not isinstance(i,str) or i not in INTENTS for i in plan['intents']): raise ValueError('Invalid intents')
     if len(set(plan['intents']))!=len(plan['intents']): raise ValueError('Duplicate intent')
     if plan['period'] not in {'CURRENT','TODAY','LAST_7_DAYS','THIS_MONTH'}: raise ValueError('Invalid period')
     for key,maximum in [('orderPk',19),('orderNo',100),('keyword',100)]:
         if plan[key] is not None and (not isinstance(plan[key],str) or not 1<=len(plan[key])<=maximum): raise ValueError('Invalid scope value')
     if plan['orderPk'] is not None and not re.fullmatch(r'[1-9][0-9]{0,18}',plan['orderPk']): raise ValueError('Invalid order primary key')
     if not isinstance(plan['question'],str) or len(plan['question'])>500: raise ValueError('Invalid clarification')
+    if 'querySpec' in plan: validate_query_spec(plan['querySpec'],plan)
     return {'payload':json.dumps(plan,ensure_ascii=False),'deliverable':'COMPOSE' if plan['intents']==['RECAP'] else deliverable}
 
 
-def validate_input(run_ref, goal):
-    if not isinstance(run_ref, str) or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', run_ref):
+def is_reference(value):
+    return isinstance(value, str) and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', value) is not None
+
+
+def task_reference_payload(task_ref):
+    if task_ref is None or task_ref == '':
+        return {}
+    if not is_reference(task_ref):
+        raise ValueError('Invalid task reference')
+    return {'taskRef':task_ref}
+
+
+def validate_input(run_ref, goal, task_ref=None):
+    if not is_reference(run_ref):
         raise ValueError('Invalid run reference; create a scoped preview run first')
     if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 2000:
         raise ValueError('Goal must contain 1..2000 characters')
-    return {'run_ref': run_ref, 'goal': goal.strip()}
+    return {'run_ref':run_ref, 'goal':goal.strip(), 'task_ref':task_ref or '',
+            'task_payload':json.dumps(task_reference_payload(task_ref))}
 
 
 def trusted(body, status_code, run_ref):
@@ -126,6 +219,13 @@ def trusted(body, status_code, run_ref):
     if data.get('runRef') != run_ref or data.get('sourceMode') != 'LOCAL_READONLY_PREVIEW':
         raise ValueError('Runtime identity or scope mismatch')
     return data
+
+
+def followup_status(body, status_code, run_ref):
+    data = trusted(body, status_code, run_ref)
+    if not isinstance(data.get('state'), str) or not data['state'] or type(data.get('terminal')) is not bool:
+        raise ValueError('Invalid quality followup status')
+    return {'progress':'terminal' if data['terminal'] else 'pending'}
 
 
 def bounded(value, limit=30, depth=0):
@@ -197,12 +297,23 @@ def dispatch_waves(context):
     return result
 
 
-def task_context(body, status_code, run_ref, role):
+def task_context(body, status_code, run_ref, role, task_ref=None):
     data = trusted(body, status_code, run_ref)
     if role not in ROLES or data.get('agentId') != role or not data.get('taskId'):
         raise ValueError('Task role mismatch')
     fields = ('runRef','taskId','agentId','status','sourceMode','upstreamResultRefs','queryMode','knowledgeOnly','knowledgeEvidence','approvedSopEvidence','experienceEvidence','upstreamFindings','steps')
     result = {k:data.get(k) for k in fields}
+    requested_ref = task_reference_payload(task_ref).get('taskRef')
+    returned_ref = data.get('taskRef')
+    if (returned_ref is not None and not is_reference(returned_ref)) or (requested_ref and requested_ref != returned_ref):
+        raise ValueError('Task reference mismatch')
+    stage = data.get('stage', 'INITIAL')
+    if stage != 'INITIAL' and (not requested_ref or
+            stage != {'QUALITY':'QUALITY_REVIEW', 'EQUIPMENT':'EQUIPMENT_ASSIST'}.get(role)):
+        raise ValueError('Task stage mismatch')
+    for field in ('taskRef','stage','initialAnalysis','collaborationEvidence','equipmentAnalysis'):
+        if field in data:
+            result[field] = data[field]
     result['evidence'] = []
     allowed = {
         'ORDER': {'order','lines','planRefs','workOrderRefs','plannedCoverageQty','unplannedQty','receiptEvidence','metDeadline'},
@@ -213,7 +324,9 @@ def task_context(body, status_code, run_ref, role):
         'AFTERSALES':{'status','complete','warnings','cases','tasks','closures','caseRecordStatus','tracePaths','caseCount','taskCount','closureCount','tracePathLimit','tracePathsComplete','traceStatus','rootCauseStatus'},
     }[role]
     for envelope in data.get('evidence', []):
-        item = {k:envelope.get(k) for k in ['queryRef','status','observedAt','missing','warnings','calculationVersion']}
+        item = {k:envelope.get(k) for k in ['queryRef','kind','status','observedAt','missing','warnings','calculationVersion']}
+        if 'kind' in envelope:
+            item['kind'] = envelope['kind']
         item['data'] = (envelope.get('data',{}) if data.get('queryMode')=='NATURAL' else
                         {k:v for k,v in envelope.get('data',{}).items() if k in allowed})
         if envelope.get('kind') == 'INSPECTION_TRACE' and 'boundImages' in item['data']:
@@ -221,7 +334,6 @@ def task_context(body, status_code, run_ref, role):
             item['data']['boundImages'] = inspection_images(item['data']['boundImages'])
         if data.get('queryMode') == 'NATURAL' and envelope.get('kind') in ('RESOURCE_MATERIAL', 'RESOURCE_CAPACITY'):
             original = envelope.get('data', {})
-            item['kind'] = envelope['kind']
             item['data'] = {k: original.get(k) for k in ('status','basis','scope','analysis_at')}
             item['data']['record_counts'] = {k:len(original.get(k, [])) for k in ('rows','coverage','demands')}
             item['data']['rows'] = original.get('rows', [])[:12]
@@ -248,17 +360,17 @@ def task_context(body, status_code, run_ref, role):
     return {'context':context}
 
 
-def completion_body(summary):
+def completion_body(summary, task_ref=None):
     if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 6000:
         raise ValueError('Expert summary is empty or exceeds budget')
-    return {'payload':json.dumps({'summary':summary.strip()}, ensure_ascii=False)}
+    return {'payload':json.dumps({'summary':summary.strip(), **task_reference_payload(task_ref)}, ensure_ascii=False)}
 
 
-def receipt_output(body, status_code, run_ref, role):
+def receipt_output(body, status_code, run_ref, role, task_ref=None):
     data = trusted(body, status_code, run_ref)
     if data.get('agentId') != role or not data.get('resultRef'):
         raise ValueError('Unregistered expert output')
-    context = json.loads(task_context(body,status_code,run_ref,role)['context'])
+    context = json.loads(task_context(body,status_code,run_ref,role,task_ref)['context'])
     context.update(resultRef=data['resultRef'], completedAt=data.get('completedAt'))
     # Model prose is deliberately not promoted to upstream numerical facts.
     context['modelCommentary'] = data.get('modelCommentary','')[:6000]
@@ -416,10 +528,30 @@ def inspection_review(data, trace):
     allowed = business_refs | {s['evidence_ref'] for s in packet['sources'] + packet['approved_sops']}
     packet['candidate_checks'] = []
     cited = set()
+    collaboration = data.get('qualityCollaboration') or {}
+    collaboration_state = collaboration.get('state')
+    collaboration_notes = {
+        'COMPLETED':'设备协查和质量复核已完成，仍以关联记录为依据。',
+        'BLOCKED':'缺少满足授权和关联要求的证据，未能完成设备协查。',
+        'NOT_CONFIGURED':'本次设备协查服务未配置，保留初步质量分析。',
+        'FAILED':'设备协查或质量复核未能完成，保留初步质量分析。',
+        'TIMED_OUT':'设备协查或质量复核在时限内未完成，保留初步质量分析。',
+        'CANCELLED':'设备协查或质量复核已取消，保留初步质量分析。',
+    }
+    if collaboration.get('terminal') is True and collaboration_state in collaboration_notes:
+        packet['quality_collaboration'] = {'state':collaboration_state,'note':collaboration_notes[collaboration_state]}
+    else:
+        collaboration_state = None
     if packet['has_defect_clue'] and header.get('inspection_status') != 'PENDING':
         for analysis in data.get('analyses') or []:
             if analysis.get('agentId') != 'QUALITY' or analysis.get('status') not in ('VALIDATED_REFERENCES','PARTIAL_INVALID_REFERENCES'):
                 continue
+            if collaboration_state == 'COMPLETED':
+                for row in analysis.get('findings', []):
+                    refs = set(row.get('evidenceRefs') or [])
+                    if refs and refs <= business_refs and row.get('text'):
+                        packet.setdefault('reviewed_findings', []).append(
+                            {'text':row['text'], 'evidenceRefs':row['evidenceRefs']})
             for row in analysis.get('hypotheses', []):
                 refs = set(row.get('evidenceRefs') or [])
                 if refs & business_refs and refs <= allowed and row.get('text') and row.get('verification'):
@@ -443,6 +575,40 @@ def compact_response_context(body, status_code, run_ref, deliverable='DIRECT'):
                'analyses': data.get('analyses', []), 'equipment_comments': []}
     resource_facts = data.get('facts') or {}
     intents = set(data.get('intents') or [])
+    generic = [(key,fact,fact['overview']) for key,fact in resource_facts.items()
+               if isinstance(fact,dict) and isinstance(fact.get('overview'),dict) and
+               isinstance(fact['overview'].get('appliedQuery'),dict)]
+    if generic:
+        packet = {'answer_mode':'business_composition' if deliverable=='COMPOSE' else 'query_result',
+                  'query_results':[], 'limitations':data.get('missing') or []}
+        labels = {'ORDER':'订单','INVENTORY':'库存','PRODUCTION':'生产','QUALITY':'质检','EQUIPMENT':'设备',
+                  'AFTERSALES':'售后','MAINTENANCE':'维护','ALARMS':'报警','STOCK_MOVEMENT':'库存流水'}
+        lines = []
+        for key,fact,overview in generic:
+            result = {'domain':overview.get('domain',key), 'query_mode':overview.get('queryMode'),
+                      'query_summary':overview.get('querySummary'), 'query_conclusion':fact.get('queryConclusion'),
+                      'total_records':overview.get('totalRecords'), 'returned_records':len(overview.get('rows') or []),
+                      'truncated':overview.get('truncated'), 'source_complete':overview.get('sourceComplete'),
+                      'unknown_predicate_records':overview.get('unknownPredicateRecords'),
+                      'count_basis':overview.get('countBasis')}
+            packet['query_results'].append(result)
+            label = labels.get(result['domain'],key)
+            if result['query_summary']: lines.append(label+'条件：'+str(result['query_summary']))
+            conclusion = result['query_conclusion']
+            if not conclusion:
+                count = ('全部匹配数量未知' if result['total_records'] is None else
+                         '符合条件 '+str(result['total_records'])+' 条')
+                conclusion = count+'，本次返回 '+str(result['returned_records'])+' 条。'
+            lines.append(label+'：'+str(conclusion))
+        packet['verified_reply'] = '\n'.join(lines)
+        if deliverable=='COMPOSE':
+            packet['business_evidence'] = business_composition(data)
+            packet['table_delivery'] = ('chat_tables_with_csv' if any(t['returned_records'] for t in packet['business_evidence'])
+                                        else 'no_returned_rows')
+        else:
+            packet['required_reply'] = packet['verified_reply']
+        add_verified_sources(packet,data)
+        return {'context':json.dumps(packet,ensure_ascii=False),'presentation':'compact_stream'}
     if any((f.get('overview') or {}).get('countBasis')=='CURRENT_ROWS_OF_PREVIOUSLY_DISPLAYED_RECORDS'
            for f in resource_facts.values() if isinstance(f,dict)):
         lines=[f['traceConclusion'] for f in resource_facts.values() if f.get('traceConclusion')]
@@ -606,7 +772,7 @@ def add_verified_sources(context, data):
             if hit.get('evidence_ref'):
                 unique.setdefault(hit['evidence_ref'], hit)
     context['sources'] = [{'id':f'S{i+1}', **{k:hit.get(k) for k in (
-        'title','authority_type','location_type','page_start','source_url','text','evidence_ref')}}
+        'title','authority_type','scope','location','location_type','page_start','source_url','text','evidence_ref')}}
         for i,hit in enumerate(unique.values())]
     by_ref = {row['evidence_ref']:row['id'] for row in context['sources']}
     claims = {}
@@ -614,12 +780,18 @@ def add_verified_sources(context, data):
         if bundle.get('status') != 'MATCHES' or bundle.get('graph_status') != 'MATCHES':
             continue
         local_refs = {h.get('evidence_ref') for h in bundle.get('hits', [])}
+        local_hits = {h.get('evidence_ref'):h for h in bundle.get('hits', [])}
         for path in bundle.get('graph_paths') or []:
             refs = path.get('evidence_refs') or []
-            if (path.get('claim_id') and path.get('review_status') == 'SOURCE_VERIFIED' and refs
+            upload = (path.get('authority_type') == 'PRIVATE_UPLOAD' and path.get('scope') == 'USER_UPLOADS'
+                      and path.get('review_status') == 'UNREVIEWED' and bool(path.get('quote')) and bool(refs)
+                      and all(local_hits.get(r, {}).get('authority_type') == 'PRIVATE_UPLOAD'
+                              and path['quote'] in local_hits[r].get('text', '') for r in refs))
+            if (path.get('claim_id') and (path.get('review_status') == 'SOURCE_VERIFIED' or upload) and refs
                     and all(r in local_refs and r in by_ref for r in refs)):
                 claims.setdefault(path['claim_id'], dict(subject=path.get('subject_name'),relation=path.get('relation'),
-                        target=path.get('object_name'),quote=path.get('quote'),citations=[by_ref[r] for r in refs]))
+                        target=path.get('object_name'),quote=path.get('quote'),citations=[by_ref[r] for r in refs],
+                        authority_type=path.get('authority_type'),review_status=path.get('review_status')))
     context['reference_graph_relations'] = list(claims.values())[:8]
     context['retrieval_states'] = states
     sops = {}

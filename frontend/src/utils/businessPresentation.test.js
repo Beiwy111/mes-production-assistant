@@ -7,6 +7,52 @@ const message = (facts, extra = {}) => ({ result: { verdict: 'EVIDENCE_READY', p
 const overview = (rows, extra = {}) => ({ overview: { rows, totalRecords: rows.length, returnedRecords: rows.length,
   domain: 'PRODUCTION', period: 'CURRENT', truncated: false, ...extra } })
 
+test('structured queries expose applied conditions and uncertainty for all six specialists', () => {
+  for (const domain of ['ORDER', 'INVENTORY', 'PRODUCTION', 'QUALITY', 'EQUIPMENT', 'AFTERSALES']) {
+    const snapshot=businessSnapshot(message({[domain.toLowerCase()]:{
+      ...overview([{record_id:'1'}],{domain,querySummary:'名称包含机床 且 数量大于10',appliedQuery:{version:1}}),
+      queryConclusion:'匹配1条，另有2条字段缺失无法判定。',
+    }}))
+    assert.ok(snapshot.notices.some(n=>n.includes('名称包含机床 且 数量大于10')))
+    assert.ok(snapshot.notices.includes('匹配1条，另有2条字段缺失无法判定。'))
+  }
+})
+
+test('a display limit preserves the exact matched total when the authorized source is complete', () => {
+  const table = businessSnapshot(message({ order: overview([{ order_no: 'SO-1' }], {
+    domain: 'ORDER', appliedQuery: { version: 1 }, sourceComplete: true,
+    totalRecords: 12, returnedRecords: 1, truncated: true, limit: 1,
+  }) })).tables[0]
+  assert.equal(table.total, '12')
+  assert.equal(table.partial, true)
+  assert.equal(table.displayLimited, true)
+})
+
+test('unknown totals and inconsistent rows cannot be described as only display limited', () => {
+  for (const patch of [{ sourceComplete: false, totalRecords: null },
+    { sourceComplete: true, totalRecords: null }, { sourceComplete: true, returnedRecords: 2 },
+    { sourceComplete: true, complete: false }, { sourceComplete: true, totalRecords: 0 }]) {
+    const table = businessSnapshot(message({ order: overview([{ order_no: 'SO-1' }], {
+      domain: 'ORDER', appliedQuery: { version: 1 }, totalRecords: 12, returnedRecords: 1,
+      truncated: true, limit: 1, ...patch,
+    }) })).tables[0]
+    assert.equal(table.partial, true)
+    assert.equal(table.displayLimited, false)
+  }
+})
+
+test('overdue matches and uncertain orders are shown separately with the calculation basis', () => {
+  const unknown=[{order_no:'SO2',risk_status:'UNKNOWN',risk_reason:'交期缺失'}]
+  const snapshot=businessSnapshot(message({order:{
+    ...overview([{order_no:'SO1'}],{domain:'ORDER',deliveryCondition:{kind:'OVERDUE'}}),
+    crossOrderRisk:[{order_no:'SO1',overdue_days:8,remainingDeliveryQty:'6'}],
+    unknownDeliveryOrders:unknown,traceConclusion:'已过交期且仍有未交付数量',
+  }}))
+  assert.equal(snapshot.tables.find(t=>t.key==='cross-order-risk').label,'逾期订单明细')
+  assert.deepEqual(snapshot.tables.find(t=>t.key==='unknown-delivery-orders')?.rows,unknown)
+  assert.ok(snapshot.notices.includes('已过交期且仍有未交付数量'))
+})
+
 test('trace tables keep the source IDs, distinct evidence and original streamed conclusion', () => {
   const input = message({ inspection_trace: { inspection: [{ inspection_id: 63, work_order_id: 2 }],
     items: [{ inspection_item_id: 27, measured_value: '原始值' }], reportRows: [] } })

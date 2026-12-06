@@ -14,7 +14,7 @@ with db.cursor() as c:
 selected=[]
 for role in ('CUSTOMER','QC','OPERATOR','ORDER','DEVICE','WAREHOUSE'):
     selected.extend([x for x in users if x['role_code']==role][:2 if role=='CUSTOMER' else 1])
-out=Path('docs/ui-verification/shared-resource-roles');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/shared-resource-roles');out.mkdir(parents=True,exist_ok=True)
 instrument=r"""window.__wire=[];const original=fetch.bind(window);window.fetch=async(...args)=>{const r=await original(...args);if(!String(args[0]).endsWith('/runs/stream')||!r.ok)return r;let b='';const d=new TextDecoder();return new Response(r.body.pipeThrough(new TransformStream({transform(chunk,c){b+=d.decode(chunk,{stream:true});let i;while((i=b.indexOf('\n\n'))>=0){const f=b.slice(0,i);b=b.slice(i+2);const s=f.split('\n').filter(l=>l.startsWith('data:')).map(l=>l.slice(5).trimStart()).join('\n');if(s)window.__wire.push({...JSON.parse(s),at:performance.now()});}c.enqueue(chunk)}})),{status:r.status,headers:r.headers})};"""
 report={'checks':[],'consoleErrors':[],'businessDocumentWrites':False}
 try:

@@ -10,7 +10,7 @@ const props = defineProps({ chart: { type: Object, required: true } })
 const host = ref(null), selected = ref(0)
 const series = computed(() => props.chart.series[selected.value] || props.chart.series[0])
 const dateLabel = value => new Date(value).toISOString().slice(0, 10)
-let instance, observer
+let instance, observer, intersection, media, inView = false
 function draw() {
   if (!instance) return
   const { kind, unit } = props.chart
@@ -19,7 +19,7 @@ function draw() {
   const valueAxis = { type: 'value', min: 0, minInterval: unit === '条' ? 1 : undefined,
     axisLabel: { formatter: value => unit === '%' ? value + '%' : value }, splitLine: { lineStyle: { color: '#edf0f3' } } }
   instance.setOption({
-    useUTC: true, animation: false, color: ['#326f96'], textStyle: { color: '#475467', fontSize: 12 },
+    useUTC: true, animation: inView && !document.hidden && !media?.matches, animationDuration: 460, animationDurationUpdate: 240, animationEasing: 'cubicOut', color: ['#326f96'], textStyle: { color: '#475467', fontSize: 12 },
     grid: { left: 8, top: 12, right: line ? 26 : 45, bottom: 8, containLabel: true },
     tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, valueFormatter: value => value == null ? '未提供' : value + ' ' + unit },
     xAxis: line ? { type: 'time', minInterval: 86400000, splitNumber: 4, axisLabel: { formatter: value => dateLabel(value).slice(5), hideOverlap: true } } : valueAxis,
@@ -30,13 +30,18 @@ function draw() {
   }, true)
 }
 onMounted(() => {
+  media = matchMedia('(prefers-reduced-motion: reduce)')
+  media.addEventListener('change', draw)
+  document.addEventListener('visibilitychange', draw)
   instance = init(host.value)
   draw()
   observer = new ResizeObserver(() => instance?.resize())
   observer.observe(host.value)
+  intersection = new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; draw() })
+  intersection.observe(host.value)
 })
 watch([series, () => props.chart], draw, { flush: 'post' })
-onBeforeUnmount(() => { observer?.disconnect(); instance?.dispose(); instance = null })
+onBeforeUnmount(() => { observer?.disconnect(); intersection?.disconnect(); media?.removeEventListener('change', draw); document.removeEventListener('visibilitychange', draw); instance?.dispose(); instance = null })
 </script>
 
 <template>

@@ -9,6 +9,7 @@ const source=readFileSync(new URL('./request.js',import.meta.url),'utf8')
   .replace("'element-plus'",JSON.stringify(moduleUrl('export const ElMessage={error:m=>globalThis.__authRequestTest.messages.push(m)}')))
   .replace("'@/stores/user'",JSON.stringify(moduleUrl('export const useUserStore=()=>globalThis.__authRequestTest.user')))
   .replace("'./sessionExpiry.js'",JSON.stringify(new URL('./sessionExpiry.js',import.meta.url).href))
+  .replace("'./productionEvents.js'",JSON.stringify(new URL('./productionEvents.js',import.meta.url).href))
 const {default:request}=await import(moduleUrl(source))
 function setup(t) {
  const state={user:{token:'old'},messages:[],expired:0}

@@ -1,7 +1,7 @@
 package com.upc.computer.assistant.v2.operations;
 
 import com.fasterxml.jackson.databind.*;
-import com.upc.computer.ai.action.*;
+import com.upc.computer.assistant.v2.action.*;
 import com.upc.computer.assistant.v2.orders.OrderSessionGuard;
 import com.upc.computer.common.*;
 import com.upc.computer.dto.LoginResponse;
@@ -12,6 +12,25 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProductionTaskServiceTest {
+    @Test void inboundReplyUsesScopedTaskAndRealSupplyEventsWithoutExecuting() {
+        cache.put("assistant:production-task:1:ADMIN:session-1",new LinkedHashMap<>(Map.of("focused",Map.of("actionCode","confirmInbound","fields",Map.of("taskId","IN003")))));
+        when(operations.preview(any(),eq(user))).thenAnswer(i->{ProductionOperationService.Turn t=i.getArgument(0);return pending("IN-P","confirmInbound",t.fields());});
+        service.run(turn("存入 FG-A01-5"),"auth",events::add);
+        verify(operations).preview(argThat(t->"IN003".equals(t.fields().get("taskId"))&&"FG-A01-5".equals(t.fields().get("slotCode"))),eq(user));
+        assertThat(events.toString()).contains("SUPPLY");verifyNoInteractions(model,plans);
+    }
+    @Test void committedInboundReturnsFreshWarehouseMapAndRetryRefreshesAgain() {
+        var inbound=mock(WarehouseInboundChoice.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"inbound",inbound);
+        cache.put("assistant:production-task:1:ADMIN:session-1",new LinkedHashMap<>(Map.of("proposalId","IN-P","focused",Map.of("actionCode","confirmInbound","fields",Map.of("taskId","IN003")))));
+        when(plans.confirmProduction("IN-P","APPROVE",user)).thenReturn(Map.of("proposalId","IN-P","status","EXECUTED","action","confirmInbound","result",Map.of("slotCode","FG-A01-5")));
+        var snapshot=Map.<String,Object>of("occupied",15,"free",21);
+        when(inbound.context(user)).thenReturn(snapshot);
+        assertThat(service.decide("session-1","IN-P","APPROVE","auth")).containsEntry("planning",Map.of("warehouse",snapshot));
+        assertThat(service.decide("session-1","IN-P","APPROVE","auth")).containsEntry("planning",Map.of("warehouse",snapshot));
+        when(inbound.context(user)).thenThrow(new RuntimeException("offline"));
+        assertThat(service.decide("session-1","IN-P","APPROVE","auth")).containsEntry("status","EXECUTED").containsEntry("warehouseRefreshFailed",true);
+    }
     final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     ProductionTaskModel model;ProductionTaskTools tools;ProductionOperationService operations;AgentActionPlanService plans;
     RedisUtil redis;OrderSessionGuard guard;ProductionTaskService service;LoginResponse user;

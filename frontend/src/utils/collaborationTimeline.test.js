@@ -1,6 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { collaborationTimeline } from './collaborationTimeline.js'
+test('quality request is visible before equipment assistance', () => {
+  const model = collaborationTimeline({ status: 'RUNNING', agents: [], workflow: { events: [
+    { seq: 1, kind: 'COLLABORATION_REQUESTED', agentId: 'QUALITY', status: 'COMPLETED', label: '质量专家请求设备协查', detail: '需要设备证据' },
+  ] } })
+  assert.equal(model.rows[0]?.label, '质量专家请求设备协查')
+})
+
+test('quality initial analysis and A2A review remain separate steps for the same role', () => {
+  const events = []
+  for (const [agentId, taskId, label] of [
+    ['QUALITY', 'initial', '质量初查'], ['EQUIPMENT', 'assist', 'A2A 设备协查'], ['QUALITY', 'review', '质量复核'],
+  ]) {
+    for (const [kind, status] of [['AGENT_STARTED', 'RUNNING'], ['STEP_STARTED', 'RUNNING'], ['STEP_COMPLETED', 'COMPLETED'], ['AGENT_COMPLETED', 'COMPLETED']]) {
+      events.push({ seq: events.length + 1, agentId, taskId, toolCallId: taskId, kind, status, label, detail: label })
+    }
+  }
+  const timeline = collaborationTimeline({ status: 'COMPLETED', agents: [], workflow: { events } })
+  assert.deepEqual(timeline.rows.map(row => row.label), ['质量初查', 'A2A 设备协查', '质量复核'])
+  assert.equal(timeline.rows.every(row => row.status === 'COMPLETED'), true)
+  assert.equal(new Set(timeline.rows.map(row => row.id)).size, 3)
+})
 
 test('parallel calls retain arrival order, inputs and results without invented roles', () => {
   const message = { status: 'RUNNING', agents: [], workflow: { events: [

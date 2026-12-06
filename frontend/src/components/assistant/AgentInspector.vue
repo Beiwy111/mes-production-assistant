@@ -5,6 +5,7 @@ import { AGENTS } from '@/utils/agentWorkbench'
 import { agentStateText, inspectAgentMessage } from '@/utils/agentInspector'
 import AgentStatusIndicator from './AgentStatusIndicator.vue'
 import AgentAvatar from './AgentAvatar.vue'
+import AgentParticleNetwork from './effects/AgentParticleNetwork.vue'
 import ExperienceEvidence from './ExperienceEvidence.vue'
 import { approvedSopSources } from '@/utils/knowledgeSources'
 
@@ -106,6 +107,7 @@ const actorName = (id: string) => id === 'SERVICE' ? '业务服务' : AGENTS[id]
     </div>
     <p v-if="message && model.notice" class="inspector-notice" role="status">{{ model.notice }}</p>
     <div :id="`${instance}-panel-tasks`" role="tabpanel" :aria-labelledby="`${instance}-tab-tasks`" :hidden="tab !== 'tasks'" class="inspector-body">
+      <AgentParticleNetwork :model="model" :run-key="String(message?.id || message?.runId || '')" />
       <div v-if="!timeline.length && !model.serviceLogs.length && !model.serviceActivity" class="inspector-idle"><span class="idle-symbol"><Network :size="28" /></span><strong>执行时间轴</strong><p>业务任务开始后，可在这里查看调用顺序、查询依据和结果。</p></div>
       <details v-for="agent in [...timeline, ...roster]" :hidden="!showRoster && !timeline.includes(agent)" :key="agent.agentId" class="inspector-role" :class="agent.status.toLowerCase()" :open="expanded[agent.agentId] === true" :data-agent="agent.agentId">
         <summary @click.prevent="expanded[agent.agentId] = !expanded[agent.agentId]">

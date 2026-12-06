@@ -1,7 +1,7 @@
 package com.upc.computer.assistant.v2.operations;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.upc.computer.ai.action.*;
+import com.upc.computer.assistant.v2.action.*;
 import com.upc.computer.assistant.v2.orders.OrderSessionGuard;
 import com.upc.computer.common.RedisUtil;
 import com.upc.computer.dto.LoginResponse;
@@ -49,11 +49,12 @@ class ProductionLifecycleDatabaseTest {
             var step=new ProcessStep();step.setStepId(5L);step.setStepName("主板装配");
             sql.getMapper(ProcessStepMapper.class).insertStep(step);
             var step2=new ProcessStep();step2.setStepName("电源板装配");sql.getMapper(ProcessStepMapper.class).insertStep(step2);
-            var second=new User();second.setUserId(5L);second.setUsername("huang_operator");second.setRealName("黄师傅");
-            var operator=new User();operator.setUserId(4L);operator.setUsername("li_operator");operator.setRealName("李师傅");
+            var second=new User();second.setStatus(1);second.setUserId(5L);second.setUsername("huang_operator");second.setRealName("黄师傅");
+            var operator=new User();operator.setStatus(1);operator.setUserId(4L);operator.setUsername("li_operator");operator.setRealName("李师傅");
             var admin=new User();admin.setUserId(1L);admin.setUsername("admin");admin.setRealName("管理员");
             var users=mock(UserMapper.class);when(users.userList()).thenReturn(new ArrayList<>(List.of(operator,second,admin)));
             when(users.getUserByUsername("li_operator")).thenReturn(operator);when(users.getUserByUsername("admin")).thenReturn(admin);
+            when(users.lockByUsername("li_operator")).thenReturn(operator);when(users.lockByUsername("huang_operator")).thenReturn(second);
             when(users.getUserById(4L)).thenReturn(operator);
             when(users.getUserByUsername("huang_operator")).thenReturn(second);when(users.getUserById(5L)).thenReturn(second);
             var scheduling=spy(new MesPlannerSchedulingService());var workflow=new MesWorkflowService();
@@ -63,6 +64,8 @@ class ProductionLifecycleDatabaseTest {
             ReflectionTestUtils.setField(scheduling,"planScheduleMapper",sql.getMapper(ProductionPlanScheduleMapper.class));
             ReflectionTestUtils.setField(scheduling,"planHistoryMapper",sql.getMapper(ProductionPlanHistoryMapper.class));
             doReturn(Map.of("conflicts",List.of(),"canSubmit",true)).when(scheduling).validatePlan(anyMap());
+            // Solver/resource inputs are fixtures; the lifecycle assertions exercise real database writes.
+            doReturn(Map.of()).when(scheduling).previewOrderContext("CO_TEST_1");
             var schedule=Map.<String,Object>of("stepId",5,"stepName","主板装配","plannedQuantity",10,
                 "plannedStart","2027-03-01 08:00:00","plannedEnd","2027-03-02 08:00:00","equipmentCode","EQ_TEST");
             doAnswer(i->Map.of("plannedQty",10,"schemes",List.of(Map.of("key", "COST","schedules",List.of(schedule),"finishDate","2027-03-02","canSubmit",true),
@@ -79,6 +82,7 @@ class ProductionLifecycleDatabaseTest {
             var equipment=mock(EquipmentMapper.class);var machine=new Equipment();machine.setEquipmentId(9L);machine.setEquipmentCode("EQ_TEST");machine.setEquipmentName("测试工位");
             var machine2=new Equipment();machine2.setEquipmentId(10L);machine2.setEquipmentCode("EQ_TEST2");machine2.setEquipmentName("测试工位2");
             when(equipment.equipmentList()).thenReturn(new ArrayList<>(List.of(machine,machine2)));
+            when(equipment.lockById(9L)).thenReturn(machine);when(equipment.lockById(10L)).thenReturn(machine2);
             Map<String,Object> more=new LinkedHashMap<>();more.put("plannerSchedulingService",scheduling);more.put("workOrderMapper",workOrders);
             more.put("dispatchTaskMapper",dispatches);more.put("processStepMapper",sql.getMapper(ProcessStepMapper.class));more.put("equipmentMapper",equipment);
             more.put("mesRuntimeStore",runtime);more.put("dispatchRecommendService",recommendation);more.put("processRouteMapper",mock(ProcessRouteMapper.class));

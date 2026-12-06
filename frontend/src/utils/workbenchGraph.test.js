@@ -49,3 +49,20 @@ test('modes, hidden relationships and neighbor direction stay consistent', () =>
   const graphOnly=filterGraph(graph,{mode:'graph'})
   assert.ok(graphOnly.edges.every(e=>graphOnly.nodes.some(n=>n.id===e.from) && graphOnly.nodes.some(n=>n.id===e.to)))
 })
+
+test('confirmed upload aliases connect documents and retain every source and evidence record', () => {
+  const hits = ['a','b'].map(jobId => ({ jobId, chunkId:'part', filename:jobId+'.pdf', text:'Mura', metadata:{} }))
+  const entities = hits.map(({jobId},i) => ({ id:jobId+'-entity', jobId, name:i?'云斑':'Mura', chunkIds:['part'],
+    canonicalId:'ce_'+'a'.repeat(32), entityKind:'DefectConcept', alignmentScope:'admin_uploads', alignmentStatus:'EXACT_NORMALIZED' }))
+  const graph = uploadedKnowledgeGraph({hits,entities})
+  const shared = graph.nodes.filter(node=>node.type==='entity')
+  assert.equal(shared.length,1)
+  assert.equal(shared[0].evidence.length,2)
+  assert.deepEqual(shared[0].sourceEntityIds,['a-entity','b-entity'])
+  const docs = graph.nodes.filter(node=>node.type==='document')
+  assert.equal(shortestPath(graph,docs[0].id,docs[1].id).length,5)
+  for (const change of [{alignmentStatus:'REVIEW_REQUIRED'}, {alignmentScope:'public:display_reference'}, {entityKind:'Method'}]) {
+    const isolated=uploadedKnowledgeGraph({hits,entities:[entities[0],{...entities[1],...change}]})
+    assert.equal(isolated.nodes.filter(node=>node.type==='entity').length,2)
+  }
+})

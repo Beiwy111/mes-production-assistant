@@ -18,6 +18,21 @@ class GraphExportServiceTest {
         when(mapper.workOrders(1L)).thenReturn(List.of(Map.of("id", 5L, "plan_id", 3L, "plan_item_id", 4L, "item_id", 2L)));
         when(mapper.inspections(1L)).thenReturn(List.of(Map.of("id", 6L, "work_order_id", 5L, "status", "PASSED")));
     }
+    @Test void coreTraceAddsOnlyPersistedDispatchReportAndReceiptLineage(){
+        chain();when(mapper.dispatches(1L)).thenReturn(List.of(Map.of("id",7L,"work_order_id",5L,"status","COMPLETED","assigned_quantity",10,"completed_quantity",10)));
+        when(mapper.reports(1L)).thenReturn(List.of(Map.of("id",8L,"work_order_id",5L,"dispatch_id",7L,"status","SUBMITTED","completed_quantity",10)));
+        when(mapper.receipts(1L)).thenReturn(List.of(Map.of("id",9L,"work_order_id",5L,"status","PRODUCT_IN","quantity",10)));
+        when(mapper.receiptLineage(1L)).thenReturn(List.of(Map.of("id",9L,"inspection_id",6L,"work_order_id",5L)));
+        var result=service.export(1L);assertTrue(result.complete());assertEquals(8,result.nodes().size());
+        assertTrue(result.edges().stream().anyMatch(e->e.type().equals("INSPECTED_INBOUND")&&e.source().equals("Inspection:6")&&e.target().equals("Receipt:9")&&e.source_table().equals("inventory_transaction")&&e.source_id().equals("9")));
+        assertTrue(result.edges().stream().anyMatch(e->e.source().equals("Dispatch:7")&&e.target().equals("Report:8")));
+    }
+    @Test void aReportCannotUseAnotherWorkOrdersDispatchAsItsConfirmedParent(){
+        chain();when(mapper.workOrders(1L)).thenReturn(List.of(Map.of("id",5L,"plan_id",3L,"plan_item_id",4L,"item_id",2L),Map.of("id",10L,"plan_id",3L,"plan_item_id",4L,"item_id",2L)));
+        when(mapper.dispatches(1L)).thenReturn(List.of(Map.of("id",7L,"work_order_id",5L)));
+        when(mapper.reports(1L)).thenReturn(List.of(Map.of("id",8L,"work_order_id",10L,"dispatch_id",7L)));
+        var result=service.export(1L);assertFalse(result.complete());assertTrue(result.edges().stream().noneMatch(e->e.type().equals("RECORDED_AS")));
+    }
     @Test void exportsOnlySafeFieldsWithSourceBackedDeterministicRelations() {
         chain(); var result = service.export(1L);
         assertEquals("1", result.schemaVersion()); assertEquals(Map.of("orderPk", "1"), result.scope());

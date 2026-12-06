@@ -87,7 +87,7 @@ public final class WorkbenchHttpServices implements WorkbenchGatewayServer.Servi
     }
     private static final Map<String,Integer> INTAKE_FIELDS=Map.of("quantity",0,"productQuery",200,"requiredDeliveryDate",10,
             "receiverName",100,"receiverPhone",50,"receiverAddress",500,"customerName",100,"remark",1000);
-    public static JsonNode validateIntake(JsonNode value) {
+    static JsonNode validateIntake(JsonNode value) {
         requireIntake(value!=null&&value.isObject()&&value.size()==4);
         value.fieldNames().forEachRemaining(f->requireIntake(Set.of("action","fields","clearFields","question").contains(f)));
         requireIntake(value.path("action").isTextual()&&Set.of("ORDER","QUERY","CANCEL").contains(value.path("action").asText()));
@@ -172,7 +172,7 @@ public final class WorkbenchHttpServices implements WorkbenchGatewayServer.Servi
                             ObjectNode result=json.createObjectNode();result.put("reply",outputs.path("answer").asText());
                             if(outputs.path("presentation").asText().equals("compact_stream"))result.put("presentation","compact_stream");
                             if("DATA_CHANGED".equals(authoritative.path("verdict").asText()))result.put("reply",authoritative.path("reply").asText("查询期间业务记录已变化，请重新查询。"));
-                            for(String field:List.of("runRef","workflowProfile","queryMode","scope","plan","intents","verdict","sourceMode","facts","missing","checkedAt","queryRefs","resultRefs","revalidation","executedAgents","expertExplanations","knowledgeExplanations","analyses","knowledgeEvidence","experienceEvidence"))
+                            for(String field:List.of("runRef","workflowProfile","queryMode","scope","plan","intents","verdict","sourceMode","facts","missing","checkedAt","queryRefs","resultRefs","revalidation","executedAgents","expertExplanations","knowledgeExplanations","analyses","knowledgeEvidence","experienceEvidence","qualityCollaboration","qualityInitialAnalysis"))
                                 if(authoritative.has(field))result.set(field,authoritative.get(field));
                             if(decision.has("presentation_truncated"))result.set("presentation_truncated",decision.get("presentation_truncated"));
                             exposeSopReferences(result,authoritative);

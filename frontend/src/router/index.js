@@ -36,6 +36,7 @@ const businessRoutes = [
   { path: 'order/audit', component: () => import('@/views/order/OrderAuditView.vue'), meta: { title: '订单审核' } },
   { path: 'order/track', component: () => import('@/views/order/OrderTrackView.vue'), meta: { title: '订单跟踪' } },
   { path: 'production/plan', component: () => import('@/views/production/PlanView.vue'), meta: { title: '生产计划工作台' } },
+  { path: 'production/command-center', component: () => import('@/views/production/CommandCenterView.vue'), meta: { title: '智能制造运营大屏', layout: 'screen', roleKey: 'manager' } },
   { path: 'production/smart-scheduling', component: () => import('@/views/production/PlannerSmartSchedulingView.vue'), meta: { title: '智能排产', layout: 'screen' } },
   { path: 'production/work-order', component: () => import('@/views/production/WorkOrderView.vue'), meta: { title: '生产工单', roleKey: 'manager' } },
   { path: 'production/dispatch', component: () => import('@/views/production/DispatchView.vue'), meta: { title: '工单派工', roleKey: 'manager' } },

@@ -22,6 +22,10 @@ import java.util.stream.Collectors;
  */
 @Service
 public class MesPlannerSchedulingService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.upc.computer.training.events.TrainingEvents trainingEvents;
+    @Autowired(required=false)
+    private com.upc.computer.training.integration.TrainingIntegrationClient integrationQueries;
 
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -57,6 +61,9 @@ public class MesPlannerSchedulingService {
     private DispatchTaskMapper dispatchTaskMapper;
     @Autowired
     private UserMapper userMapper;
+
+    @Autowired(required=false)
+    private CoreReviewVersions reviewVersions;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -149,6 +156,7 @@ public class MesPlannerSchedulingService {
     }
 
     public Map<String, Object> compareSchemes(String orderNo, LocalDate planStart, LocalDate planEnd, int plannedQty) {
+        String revision = reviewVersions != null ? reviewVersions.current() : null;
         if (planStart == null || planEnd == null || planEnd.isBefore(planStart)) {
             throw new BusinessException("请填写有效的计划周期");
         }
@@ -177,6 +185,7 @@ public class MesPlannerSchedulingService {
                 Map.of("label", "计划周期", "value", ChronoUnit.DAYS.between(planStart, planEnd) + 1 + " 天"),
                 Map.of("label", "物料结论", "value", String.valueOf(base.getOrDefault("recommendation", "")))
         ));
+        if (reviewVersions != null) {reviewVersions.requireCurrent(revision); result.put("reviewVersion", revision);}
         result.put("analysisCollapsed", true);
         result.put("schedulingSteps", base.get("schedulingSteps"));
         result.put("dataSource", "live");
@@ -261,6 +270,7 @@ public class MesPlannerSchedulingService {
 
     @Transactional
     public Map<String, Object> savePlanWithSchedule(Map<String, Object> payload, String operator) {
+        if (reviewVersions != null) {reviewVersions.lockOrders(List.of(str(payload,"orderId")));reviewVersions.requireCurrent(str(payload,"reviewVersion"));}
         Map<String, Object> validation = validatePlan(payload);
         String saveAction = str(payload, "saveAction", "draft");
         if ("submit".equals(saveAction) && hasBlockingDanger(castList(validation.get("conflicts")))) {
@@ -270,7 +280,7 @@ public class MesPlannerSchedulingService {
         String orderNo = str(payload, "orderId");
         CustomerOrder order = findOrderByNo(orderNo);
         if (order == null || !List.of("PLAN_PENDING", "APPROVED").contains(order.getAuditStatus())) {
-            throw new BusinessException("订单状态不允许创建计划");
+            throw new BusinessException(409,"订单状态已变化或已创建计划，请刷新后重新预览");
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -334,6 +344,7 @@ public class MesPlannerSchedulingService {
             plan.setUpdatedAt(now);
             productionPlanMapper.updatePlan(plan);
             appendHistory(plan, "SUBMIT", null, operator, payload, now);
+            if(trainingEvents!=null)trainingEvents.planSubmitted(planNo);
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -348,6 +359,7 @@ public class MesPlannerSchedulingService {
     /** 多订单智能排产：支持同型号联合批次（合计按上限拆分）或单订单独立拆分 */
     @Transactional
     public Map<String, Object> saveBatchPlans(Map<String, Object> payload, String operator) {
+        if (reviewVersions != null) {reviewVersions.lockOrders(castList(payload.get("orders")).stream().map(o->str(o,"orderId")).toList());reviewVersions.requireCurrent(str(payload,"reviewVersion"));}
         List<Map<String, Object>> orders = castList(payload.get("orders"));
         if (orders.isEmpty()) {
             throw new BusinessException("请至少勾选一个订单");
@@ -623,6 +635,7 @@ public class MesPlannerSchedulingService {
             appendHistory(plan, "SUBMIT", null, operator, payload, now);
         }
 
+        if("submit".equals(saveAction)&&trainingEvents!=null)trainingEvents.planSubmitted(planNo);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("planId", planNo);
         row.put("orderId", orderNo);
@@ -650,6 +663,7 @@ public class MesPlannerSchedulingService {
 
     @Transactional
     public Map<String, Object> copyPlan(String planNo, String operator) {
+        if(reviewVersions!=null)reviewVersions.lockPlanOrder(planNo);
         ProductionPlan source = findPlanByNo(planNo);
         if (source == null) {
             throw new BusinessException("计划不存在");
@@ -667,10 +681,12 @@ public class MesPlannerSchedulingService {
         payload.put("schedulingMode", source.getSchedulingMode());
         payload.put("saveAction", "draft");
         payload.put("schedules", schedules.stream().map(this::scheduleToMap).toList());
+        if(reviewVersions!=null)payload.put("reviewVersion",reviewVersions.current());
         return savePlanWithSchedule(payload, operator);
     }
 
     public Map<String, Object> loadManualWizardContext(String orderNo, int plannedQty) {
+        String revision = reviewVersions != null ? reviewVersions.current() : null;
         CustomerOrder order = findOrderByNo(orderNo);
         if (order == null) {
             throw new BusinessException("订单不存在");
@@ -698,6 +714,18 @@ public class MesPlannerSchedulingService {
         result.put("equipment", equipment.stream().map(this::equipmentRow).toList());
         result.put("schedules", defaultSchedules);
         result.put("estimatedDays", estimateDays(defaultSchedules, qty));
+        if(integrationQueries!=null&&item!=null&&item.getMaterialId()!=null&&org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()!=null){
+            Material product=materialMapper.getMaterialById(item.getMaterialId());
+            if(product!=null){
+                try{
+                    var reference=integrationQueries.inventory(product.getMaterialCode());
+                    var onHand=reference.rows().stream().map(com.upc.training.contracts.InventoryRow::onHand).filter(Objects::nonNull).reduce(BigDecimal.ZERO,BigDecimal::add);
+                    var available=reference.rows().stream().map(com.upc.training.contracts.InventoryRow::available).filter(Objects::nonNull).reduce(BigDecimal.ZERO,BigDecimal::add);
+                    result.put("inventoryReference",Map.of("onHand",onHand,"available",available,"unit",Objects.toString(product.getUnit(),""),"batchCount",reference.rows().size()));
+                }catch(BusinessException e){if(e.getCode()!=503)throw e;result.put("inventoryReferenceUnavailable",true);}
+            }
+        }
+        if (reviewVersions != null) {reviewVersions.requireCurrent(revision); result.put("reviewVersion",revision);}
         return result;
     }
 

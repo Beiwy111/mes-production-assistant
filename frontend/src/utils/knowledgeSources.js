@@ -1,3 +1,4 @@
+import { validUploadHit } from './uploadEvidence.js'
 const invalid = (message) => !message?.result || message.evidenceInvalidated || message.workflow?.invalidated ||
   message.result.verdict === 'DATA_CHANGED' || message.result.historyEvidenceOmitted
 
@@ -6,6 +7,14 @@ export function knowledgeSources(message) {
   const seen = new Set(), sources = []
   for (const bundle of message.result.knowledgeEvidence || []) {
     for (const hit of bundle.hits || []) {
+      if (validUploadHit(hit)) {
+        if (!seen.has(hit.evidence_ref)) {
+          seen.add(hit.evidence_ref)
+          sources.push({ id:`S${sources.length+1}`, ref:hit.evidence_ref, title:hit.title, location:hit.location,
+            documentId:hit.document_id, type:'上传资料' })
+        }
+        continue
+      }
       try {
         const url = new URL(hit.source_url)
         if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password ||

@@ -28,15 +28,20 @@ summary { padding: 13px 16px; cursor: pointer; color: var(--aw-text); }
 .flow-symbol { color: #4564d9; margin-right: 6px; }
 .flow-state { color: var(--aw-muted); font-size: 12px; margin-left: 12px; }
 .calculation-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 10px; padding: 0 14px 14px; }
-.calculation-node { border: 1px solid var(--aw-border); border-radius: 8px; padding: 12px; background: #fafbfe; min-width: 0; transition: border-color .2s,background .2s; }
+.calculation-node { position: relative; overflow: hidden; border: 1px solid var(--aw-border); border-radius: 10px; padding: 14px; background: #fafbfe; min-width: 0; transition: border-color .2s,background .2s,box-shadow .2s; }
+.calculation-flow[open] .calculation-node { animation: calculation-arrive .38s var(--mes-ease, ease-out) both; }
+.calculation-node.running::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: linear-gradient(transparent, #4564d9, transparent) 0 -60px / 100% 60px no-repeat; animation: calculation-signal 1.8s linear infinite; pointer-events: none; }
 .node-heading { display:flex; gap:8px; align-items:center; }
 .node-heading strong { font-size:13px;font-weight:500;flex:1; }
 .node-heading > span:last-child { font-size:11px;color:var(--aw-muted);white-space:nowrap; }
 .node-dot { width:7px;height:7px;border-radius:50%;background:#298367;flex-shrink:0; }
 p { color:var(--aw-muted);font-size:12px;line-height:1.7;margin:8px 0 0;overflow-wrap:anywhere; }
-.running { border-color:#8599ee;background:#f5f7ff; }
+.running { border-color:#a7b7ed;background:linear-gradient(120deg,#f1f5ff,#fbfcff); box-shadow:0 3px 12px -7px #2952e332; }
 .running .node-dot { background:#4564d9;animation:calculation-pulse 1.2s ease-in-out infinite; }
 .failed .node-dot,.interrupted .node-dot { background:#ba5b40; }
 @keyframes calculation-pulse { 50% { opacity:.35;transform:scale(.8); } }
-@media(prefers-reduced-motion:reduce) { .running .node-dot { animation:none; } }
+@keyframes calculation-arrive { from { opacity:.3;transform:translateY(6px); } to { opacity:1;transform:none; } }
+@keyframes calculation-signal { to { background-position:0 calc(100% + 60px); } }
+.calculation-flow:not([open]) .running::after, .calculation-flow:not([open]) .node-dot { animation-play-state:paused; }
+@media(prefers-reduced-motion:reduce) { .running .node-dot, .calculation-flow[open] .calculation-node, .calculation-node.running::after { animation:none; } .calculation-node { transition:none; } .calculation-node.running::after { background:#8599ee; } }
 </style>

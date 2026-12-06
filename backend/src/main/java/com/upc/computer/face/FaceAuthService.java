@@ -6,7 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Locale;
@@ -14,25 +13,29 @@ import java.util.concurrent.Semaphore;
 
 @Service
 public class FaceAuthService {
-    public static final String CONSENT_VERSION = "face-demo-2026-11-v3";
-    public static final String NOTICE = "仅用于本 MES 的人脸录入和账号验证。点击开始后，浏览器会间隔采集画面并交由 CompreFace 检测。录入或更新会展示自动采集的实际照片和目标账号，需你确认后才保存；登录和匹配测试在检测通过后自动提交，可随时停止检测。MES 不保存原始图像或特征向量，CompreFace 处理并保存录入的人脸特征；其原图留存由管理员配置。你可以随时撤销绑定。当前未提供可靠活体检测，可能被照片或视频欺骗，请保留密码登录方式。";
+    public static final String CONSENT_VERSION = "face-demo-2026-11-v5";
+    public static final String NOTICE = "仅用于本 MES 的人脸录入和账号验证。点击开始后，浏览器会间隔采集画面并交由 CompreFace 检测；绿色检测框仅表示人脸与画质符合要求。管理中心由你手动拍摄，展示实际提交的照片和目标账号，确认后才保存；管理员代录入还须取得目标本人知情同意，并明确确认目标账号。登录在检测通过后自动提交，同一张图像须先通过本地 RGB 被动活体检测再进行账号比对；匹配测试仅检查相似度，不验证活体，也不生成登录凭证。可随时停止检测。MES 和本地活体服务不保存原始图像或特征向量，CompreFace 处理并保存录入的人脸特征；其原图留存由管理员配置。你可以随时撤销绑定。RGB 活体检测不能可靠抵御所有照片、屏幕翻拍、视频或其他攻击，仍仅限演示，请保留密码登录方式。";
     private static final Logger log = LoggerFactory.getLogger(FaceAuthService.class);
     private final FaceAuthProperties properties;
     private final FaceStore store;
     private final CompreFaceClient client;
+    private final FaceLivenessClient liveness;
     private final FaceImageQuality quality;
     private final FaceAttemptGuard attempts;
     private final UserMapper users;
     private final Semaphore previewSlots = new Semaphore(2);
     public FaceAuthService(FaceAuthProperties properties, FaceStore store, CompreFaceClient client,
-                           FaceImageQuality quality, FaceAttemptGuard attempts, UserMapper users) {
+                           FaceImageQuality quality, FaceAttemptGuard attempts, UserMapper users, FaceLivenessClient liveness) {
         this.properties = properties; this.store = store; this.client = client;
         this.quality = quality; this.attempts = attempts; this.users = users;
+        this.liveness = liveness;
     }
     public Map<String, Object> capabilities() {
+        boolean livenessAvailable = properties.isEnabled() && properties.configured() && liveness.available();
         return Map.of("enabled", properties.isEnabled(), "configured", properties.configured(),
-                "loginAllowed", properties.isEnabled() && properties.configured() && properties.isAllowDemoLogin(),
-                "demoOnly", true, "livenessAvailable", false, "consentVersion", CONSENT_VERSION,
+                "loginAllowed", properties.isEnabled() && properties.configured() && properties.isAllowDemoLogin() && livenessAvailable,
+                "demoOnly", true, "livenessAvailable", livenessAvailable, "livenessRequired", true,
+                "livenessMethod", "RGB_PASSIVE", "consentVersion", CONSENT_VERSION,
                 "notice", NOTICE, "maxImageBytes", FaceImageQuality.MAX_BYTES);
     }
     public String challenge(String username, String ip) {
@@ -61,10 +64,10 @@ public class FaceAuthService {
         } finally { previewSlots.release(); }
     }
     public long verify(String username, String challengeId, String image, boolean consent, String consentVersion, String ip) {
-        requireLoginEnabled();
         requireUsername(username);
         Long target = null;
         try {
+            requireLoginEnabled();
             attempts.beginLogin(username, ip, challengeId);
             consent(consent, consentVersion);
             User user = users.getUserByUsername(username.trim());
@@ -74,6 +77,9 @@ public class FaceAuthService {
             if (binding == null || !"ACTIVE".equals(binding.state()) || binding.imageId() == null) throw mismatch();
             client.validateSubject(binding.subjectId());
             FaceImageQuality.Capture capture = quality.decode(image);
+            var detected = quality.singleFace(client.detect(capture.jpeg()), capture);
+            liveness.requireLive(capture, detected);
+            store.audit(null, target, "LOGIN_LIVENESS", "PASSED");
             var face = quality.singleFace(client.verify(binding.imageId(), capture.jpeg()), capture);
             double similarity = similarity(face);
             auditScore(null, target, "LOGIN_SCORE", similarity, binding.revision());
@@ -122,63 +128,122 @@ public class FaceAuthService {
         store.audit(actorId, targetId, event, String.format(Locale.ROOT, "S=%.5f;T=%.5f;R%d", score, properties.getSimilarityThreshold(), revision));
     }
     public Map<String, Object> status(long userId) {
-        properties.requireService();
-        FaceStore.Binding binding = store.find(userId);
-        Map<String, Object> value = new LinkedHashMap<>();
-        value.put("enrolled", binding != null && "ACTIVE".equals(binding.state()));
-        value.put("state", binding == null ? "NONE" : binding.state());
-        value.put("bindingRevision", binding == null ? 0 : binding.revision());
-        value.put("updatedAt", binding == null ? null : binding.updatedAt());
-        value.put("consentAt", binding == null ? null : binding.consentAt());
-        value.put("pendingCleanup", store.pending(userId));
-        boolean mismatch = binding != null && binding.subjectId() != null
-                && !binding.subjectId().startsWith("mes-" + userId + "-" + properties.serviceScope() + "-");
-        value.put("serviceMismatch", mismatch);
-        value.put("demoOnly", true);
-        return value;
+        // Local management must remain available while recognition is disabled or unconfigured.
+        return store.managementStatus(userId, scope());
+    }
+    public Map<String, Object> directory(int page, int pageSize, String name, String username, String keyword, String department, String state, String sort) {
+        pagination(page, pageSize);
+        for (String value : new String[]{name, username, keyword, department}) {
+            if (value != null && value.length() > 100) throw new FaceException(400, "INVALID_FILTER", "筛选条件过长");
+        }
+        if (state != null && !state.isBlank() && !java.util.Set.of("BOUND", "UNBOUND", "UPDATING", "ERROR").contains(state)) {
+            throw new FaceException(400, "INVALID_FILTER", "人脸状态筛选无效");
+        }
+        if (!java.util.Set.of("updatedAtDesc", "updatedAtAsc").contains(sort)) throw new FaceException(400, "INVALID_SORT", "排序方式无效");
+        return store.directory(page, pageSize, name, username, keyword, department, state, sort, scope());
+    }
+    public Map<String, Object> auditHistory(long targetId, int page, int pageSize) {
+        pagination(page, pageSize);
+        status(targetId);
+        return store.auditHistory(targetId, page, pageSize);
+    }
+    private void pagination(int page, int pageSize) {
+        if (page < 1 || pageSize < 1 || pageSize > 100) throw new FaceException(400, "INVALID_PAGE", "分页参数无效，每页最多100条");
+    }
+    private String scope() { return properties.configured() ? properties.serviceScope() : null; }
+    public Map<String, Object> serviceStatus() {
+        String state, message;
+        if (!properties.isEnabled()) { state = "DISABLED"; message = "人脸服务未启用"; }
+        else if (!properties.configured()) { state = "NOT_CONFIGURED"; message = "人脸服务尚未配置完整"; }
+        else {
+            try {
+                client.probeRecognition(); state = "AVAILABLE";
+                message = "识别服务只读接口与鉴权可用；未检测人脸检测接口、活体或识别准确率";
+            } catch (FaceException ex) { state = "UNAVAILABLE"; message = ex.getMessage(); }
+        }
+        return Map.of("state", state, "checkedAt", java.time.LocalDateTime.now(), "message", message);
     }
     public Map<String, Object> enroll(long userId, String image, boolean accepted, String version) {
-        properties.requireService();
-        consent(accepted, version);
-        FaceStore.Binding existing = store.find(userId);
-        if (existing != null && existing.subjectId() != null) client.validateSubject(existing.subjectId());
-        if (store.pending(userId) > 0) throw new FaceException(409, "CLEANUP_PENDING", "仍有远端样本待清理，请清理完成后再录入或更新");
-        FaceImageQuality.Capture capture = quality.decode(image);
-        quality.singleFace(client.detect(capture.jpeg()), capture);
-        String subject = "mes-" + userId + "-" + properties.serviceScope() + "-" + UUID.randomUUID().toString().replace("-", "");
-        if (!store.beginEnrollment(userId, subject)) throw new FaceException(409, "BUSY", "当前人脸正在更新，请稍后重试");
+        return enrollFor(userId, userId, userId, true, false, image, accepted, version);
+    }
+    public Map<String, Object> enrollDelegated(long actorId, long targetId, Long explicitTarget, boolean subjectConsent,
+                                              String image, boolean accepted, String version) {
+        return enrollFor(actorId, targetId, explicitTarget, subjectConsent, true, image, accepted, version);
+    }
+    private void activeTarget(long targetId) {
+        User target = users.getUserById(targetId);
+        if (target == null) throw new FaceException(404, "TARGET_NOT_FOUND", "目标账号不存在");
+        if (!Integer.valueOf(1).equals(target.getStatus()) || target.getRoleId() == null || !store.activeAccount(targetId)) {
+            throw new FaceException(409, "TARGET_INACTIVE", "目标账号或角色已停用，无法录入");
+        }
+    }
+    private Map<String, Object> enrollFor(long actorId, long userId, Long explicitTarget, boolean subjectConsent, boolean delegated,
+                                         String image, boolean accepted, String version) {
+        String subject = null;
+        String event = delegated ? "ADMIN_ENROLL" : "ENROLL";
+        boolean begun = false;
         boolean activated = false;
         try {
-            store.audit(userId, userId, "ENROLL", "STARTED");
+            FaceStore.Binding existing = store.find(userId);
+            if (existing != null && existing.imageId() != null) event = delegated ? "ADMIN_UPDATE" : "UPDATE";
+            if (explicitTarget == null || explicitTarget != userId) throw new FaceException(400, "TARGET_MISMATCH", "请明确确认当前目标账号");
+            if (!subjectConsent) throw new FaceException(400, "SUBJECT_CONSENT_REQUIRED", "请确认目标用户已知情并同意采集人脸");
+            activeTarget(userId);
+            properties.requireService();
+            consent(accepted, version);
+            if (existing != null && existing.subjectId() != null) client.validateSubject(existing.subjectId());
+            if (store.pending(userId) > 0) throw new FaceException(409, "CLEANUP_PENDING", "仍有远端样本待清理，请清理完成后再录入或更新");
+            FaceImageQuality.Capture capture = quality.decode(image);
+            quality.singleFace(client.detect(capture.jpeg()), capture);
+            subject = "mes-" + userId + "-" + properties.serviceScope() + "-" + UUID.randomUUID().toString().replace("-", "");
+            if (!store.beginEnrollment(userId, subject)) throw new FaceException(409, "BUSY", "当前人脸正在更新，请稍后重试");
+            begun = true;
+            store.audit(actorId, userId, event, "STARTED");
             String imageId = client.enroll(subject, capture.jpeg());
+            activeTarget(userId);
             store.activate(userId, subject, imageId, version);
             activated = true;
-            store.audit(userId, userId, "ENROLL", "ACTIVE");
+            store.audit(actorId, userId, event, "ACTIVE");
         } catch (RuntimeException ex) {
-            if (!activated) store.enrollmentFailed(userId, subject);
-            store.audit(userId, userId, "ENROLL", ex instanceof FaceException face ? face.reason() : "FAILED");
+            if (begun && !activated) store.enrollmentFailed(userId, subject);
+            store.audit(actorId, userId, event, ex instanceof FaceException face ? face.reason() : "FAILED");
             throw ex;
         }
-        cleanup(userId);
+        cleanup(userId, actorId);
         return status(userId);
     }
     public Map<String, Object> revoke(long actorId, long targetId) {
-        store.revoke(targetId);
-        store.audit(actorId, targetId, "DELETE", "LOCAL_REVOKED");
-        cleanup(targetId);
-        return Map.of("enrolled", false, "state", "NONE", "pendingCleanup", store.pending(targetId), "demoOnly", true);
+        return revokeFor(actorId, targetId, actorId != targetId);
     }
-    public void cleanup(Long userId) {
+    public Map<String, Object> revokeDelegated(long actorId, long targetId) {
+        return revokeFor(actorId, targetId, true);
+    }
+    private Map<String, Object> revokeFor(long actorId, long targetId, boolean delegated) {
+        String event = delegated ? "ADMIN_DELETE" : "DELETE";
+        try {
+            status(targetId);
+            store.revoke(targetId);
+            store.audit(actorId, targetId, event, "LOCAL_REVOKED");
+        } catch (RuntimeException ex) {
+            store.audit(actorId, targetId, event, ex instanceof FaceException face ? face.reason() : "FAILED");
+            throw ex;
+        }
+        cleanup(targetId, actorId);
+        return status(targetId);
+    }
+    public void cleanup(Long userId) { cleanup(userId, null); }
+    private void cleanup(Long userId, Long actorId) {
         if (!properties.isEnabled() || !properties.configured()) return;
         int remaining = userId == null ? 20 : 1;
         for (FaceStore.Cleanup item : store.cleanups(userId)) {
             if (remaining-- <= 0) break;
             try {
                 client.deleteSubject(item.subjectId());
-                store.audit(null, item.userId(), "REMOTE_DELETE", "DELETED");
+                store.audit(actorId, item.userId(), "REMOTE_DELETE", "DELETED");
                 store.cleaned(item.id());
             } catch (RuntimeException ex) {
                 store.cleanupFailed(item.id());
+                store.audit(actorId, item.userId(), "REMOTE_DELETE", ex instanceof FaceException face ? face.reason() : "FAILED");
             }
         }
     }
@@ -191,6 +256,7 @@ public class FaceAuthService {
     private void requireLoginEnabled() {
         properties.requireService();
         if (!properties.isAllowDemoLogin()) throw new FaceException(403, "DEMO_DISABLED", "尚未开放人脸登录，请使用密码登录");
+        liveness.requireReady();
     }
     private void consent(boolean accepted, String version) {
         if (!accepted || !CONSENT_VERSION.equals(version)) throw new FaceException(400, "CONSENT_REQUIRED", "请阅读并同意当前人脸信息授权说明");

@@ -8,3 +8,7 @@ mes:
     detection-api-key: ${COMPREFACE_DETECTION_API_KEY:}
     similarity-threshold: ${FACE_SIMILARITY_THRESHOLD:0.85}
     detection-threshold: ${FACE_DETECTION_THRESHOLD:0.95}
+    liveness-url: ${FACE_AUTH_LIVENESS_URL:}
+    liveness-api-key: ${FACE_AUTH_LIVENESS_API_KEY:}
+    liveness-threshold: ${FACE_AUTH_LIVENESS_THRESHOLD:0.90}
+    liveness-timeout-seconds: ${FACE_AUTH_LIVENESS_TIMEOUT_SECONDS:5}

@@ -6,7 +6,7 @@ Push-Location $backend
 try {
     Write-Host 'Contract tests only: fictional accounts, generated NON-FACE images, H2 and HTTP/Redis test doubles.'
     $maven = & (Join-Path $PSScriptRoot 'Resolve-Maven.ps1') -BackendDirectory $backend
-    $testArgs = @('-q', '-Dtest=FaceAuthIntegrationTest,FaceSchemaToolTest', 'test')
+    $testArgs = @('-q', '-Dtest=FaceAuthIntegrationTest,FaceManagementIntegrationTest,FaceSchemaToolTest', 'test')
     if ($Offline) { $testArgs = @('-o') + $testArgs }
     & $maven @testArgs
     if ($LASTEXITCODE -ne 0) { throw 'Face adapter tests failed.' }

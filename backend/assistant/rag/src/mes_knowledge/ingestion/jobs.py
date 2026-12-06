@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from filelock import FileLock, Timeout
 
-from .evidence import extract_entities, extract_relations, split_chunks
+from .evidence import annotate_identity, extract_entities, extract_relations, split_chunks
 from .parsing import extract, validate_upload
 
 STAGES = ('upload', 'parse', 'chunk', 'embedding', 'vector', 'entities', 'relations', 'graph', 'complete')
@@ -49,6 +49,25 @@ class IngestionJobs:
                        ' vector_dirty INTEGER NOT NULL DEFAULT 0, graph_dirty INTEGER NOT NULL DEFAULT 0)')
             db.execute('CREATE TABLE IF NOT EXISTS cleanup (id TEXT PRIMARY KEY, vector_dirty INTEGER NOT NULL,'
                        ' graph_dirty INTEGER NOT NULL, retry_after REAL NOT NULL DEFAULT 0)')
+            # Legacy uploads belonged to the verified existing administrator, user 1.
+            if 'owner_id' not in {row[1] for row in db.execute('PRAGMA table_info(jobs)')}:
+                db.execute('ALTER TABLE jobs ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 1')
+            db.execute('CREATE INDEX IF NOT EXISTS jobs_owner_status ON jobs(owner_id,status)')
+            db.execute('CREATE TABLE IF NOT EXISTS libraries (owner_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL)')
+            db.execute('INSERT OR IGNORE INTO libraries SELECT DISTINCT owner_id,? FROM jobs', (now(),))
+
+    def library(self, owner_id):
+        if not isinstance(owner_id, int) or owner_id < 1:
+            raise ValueError('Owner required')
+        with self.connect() as db:
+            db.execute('INSERT OR IGNORE INTO libraries(owner_id,created_at) VALUES (?,?)', (owner_id, now()))
+            created = db.execute('SELECT created_at FROM libraries WHERE owner_id=?', (owner_id,)).fetchone()[0]
+            count = db.execute('SELECT count(*) FROM jobs WHERE owner_id=?', (owner_id,)).fetchone()[0]
+        return {'owner_id':owner_id, 'name':'我的私有知识库', 'created_at':created, 'document_count':count}
+
+    def scoped(self, owner_id):
+        self.library(owner_id)
+        return OwnerJobs(self, owner_id)
 
     @contextmanager
     def connect(self):
@@ -77,13 +96,14 @@ class IngestionJobs:
             raise LookupError('资料不存在')
         return row
 
-    def enqueue(self, filename, data):
+    def enqueue(self, filename, data, owner_id=1):
+        self.library(owner_id)
         validate_upload(filename, data)
         state = initial(filename, len(data), uuid.uuid4().hex)
         started = time.monotonic()
         with self.connect() as db:
-            db.execute("INSERT INTO jobs(id,status,state,details,source) VALUES(?,? ,?,'{}',?)",
-                       (state['id'], 'queued', json.dumps(state, ensure_ascii=False), data))
+            db.execute("INSERT INTO jobs(id,status,state,details,source,owner_id) VALUES(?,? ,?,'{}',?,?)",
+                       (state['id'], 'queued', json.dumps(state, ensure_ascii=False), data, owner_id))
             state['stages'][0]['durationMs'] = round((time.monotonic() - started) * 1000)
             self.save(db, state)
         self.wakeup.set()
@@ -96,7 +116,10 @@ class IngestionJobs:
     def get(self, job_id):
         with self.connect() as db:
             row = self.record(db, job_id, 'state,details')
-            return {**json.loads(row['state']), **json.loads(row['details'])}
+            result = {**json.loads(row['state']), **json.loads(row['details'])}
+            if 'entities' in result:
+                result['entities'] = [annotate_identity(entity) for entity in result['entities']]
+            return result
 
     def source(self, job_id):
         with self.connect() as db:
@@ -156,16 +179,19 @@ class IngestionJobs:
             else:
                 db.execute('DELETE FROM cleanup WHERE id=?', (row['id'],))
 
-    def search(self, query, job_id, limit):
+    def search(self, query, job_id, limit, owner_id=1):
         with self.connect() as db:
             if job_id:
-                status = self.record(db, job_id, 'status')[0]
+                row = db.execute('SELECT status FROM jobs WHERE id=? AND owner_id=?', (job_id,owner_id)).fetchone()
+                if not row:
+                    raise LookupError('资料不存在')
+                status = row[0]
                 ids = [job_id] if status == 'completed' else []
             else:
-                ids = [row[0] for row in db.execute("SELECT id FROM jobs WHERE status='completed'")]
+                ids = [row[0] for row in db.execute("SELECT id FROM jobs WHERE status='completed' AND owner_id=?", (owner_id,))]
         result = self.indexes.search(self.embedding, query, ids, limit)
         with self.connect() as db:
-            published = {row[0] for row in db.execute("SELECT id FROM jobs WHERE status='completed'")}
+            published = {row[0] for row in db.execute("SELECT id FROM jobs WHERE status='completed' AND owner_id=?", (owner_id,))}
         return {key: [item for item in values if item['jobId'] in published] for key, values in result.items()}
 
     def start(self):
@@ -228,6 +254,7 @@ class IngestionJobs:
                     state['counts']['chunks'] = len(chunks)
                     details['chunks'] = chunks
                 elif key == 'embedding':
+                    details['embeddingSignature'] = getattr(self.embedding, 'signature', None)
                     vectors = []
                     for start_index in range(0, len(chunks), 8):
                         vectors.extend(self.embedding.documents([c['text'] for c in chunks[start_index:start_index+8]]))
@@ -261,3 +288,45 @@ class IngestionJobs:
             if state['status'] == 'failed':
                 break
         return True
+
+
+class OwnerJobs:
+    """Request-local ownership wrapper. Never mutate the shared worker's owner state."""
+    def __init__(self, jobs, owner_id):
+        self.jobs, self.owner_id = jobs, owner_id
+        self.embedding, self.indexes = jobs.embedding, jobs.indexes
+        self.connect = jobs.connect
+
+    def _owned(self, job_id):
+        with self.connect() as db:
+            if not db.execute('SELECT 1 FROM jobs WHERE id=? AND owner_id=?', (job_id,self.owner_id)).fetchone():
+                raise LookupError('资料不存在')
+
+    def library(self):
+        return self.jobs.library(self.owner_id)
+
+    def list(self):
+        with self.connect() as db:
+            return [json.loads(row[0]) for row in db.execute('SELECT state FROM jobs WHERE owner_id=? ORDER BY rowid DESC', (self.owner_id,))]
+
+    def enqueue(self, filename, data):
+        return self.jobs.enqueue(filename, data, self.owner_id)
+
+    def get(self, job_id):
+        self._owned(job_id)
+        return self.jobs.get(job_id)
+
+    def source(self, job_id):
+        self._owned(job_id)
+        return self.jobs.source(job_id)
+
+    def retry(self, job_id):
+        self._owned(job_id)
+        return self.jobs.retry(job_id)
+
+    def delete(self, job_id, published=False):
+        self._owned(job_id)
+        return self.jobs.delete(job_id, published)
+
+    def search(self, query, job_id, limit):
+        return self.jobs.search(query, job_id, limit, self.owner_id)

@@ -2,7 +2,6 @@ package com.upc.computer.assistant.v2;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.upc.computer.assistant.AssistantService;
 import com.upc.computer.assistant.v2.agent.DifyWorkflowClient;
 import com.upc.computer.assistant.v2.api.AssistantRunController;
 import com.upc.computer.assistant.v2.application.AssistantFacade;
@@ -11,13 +10,11 @@ import com.upc.computer.assistant.v2.runtime.AssistantRunRegistry;
 import com.upc.computer.assistant.v2.security.AssistantSessionResolver;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.common.JwtUtil;
-import com.upc.computer.controller.AssistantController;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayOutputStream;
@@ -36,17 +33,16 @@ import static org.mockito.Mockito.*;
 
 /**
  * Explicit opt-in: calls a real, published Dify Workflow and may consume model tokens.
- * Real controller/facade/client/JWT; login-session storage is stubbed, no MES DB/Redis or server starts.
+ * Real facade/client/JWT; login-session storage is stubbed, no MES DB/Redis or server starts.
  * This is not a browser/login end-to-end test. Credentials are read only from process environment.
  */
 @EnabledIfEnvironmentVariable(named = "DIFY_LIVE_TESTS", matches = "true")
 class DifyLiveIntegrationTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private AssistantV2Properties settings;
-    private AssistantController controller;
+    private AssistantFacade controller;
     private AssistantRunController runController;
     private DifyWorkflowClient client;
-    private AssistantService legacy;
     private String firstUser;
     private String secondUser;
 
@@ -73,13 +69,7 @@ class DifyLiveIntegrationTest {
         var facade = new AssistantFacade(client, new AssistantSessionResolver(jwt, sessions),
                 new AssistantRunRegistry(Duration.ofHours(1), Clock.systemUTC()), mapper);
         runController = new AssistantRunController(facade);
-        controller = new AssistantController();
-        legacy = mock(AssistantService.class);
-        ObjectProvider<AssistantFacade> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(facade);
-        ReflectionTestUtils.setField(controller, "assistantV2Properties", settings);
-        ReflectionTestUtils.setField(controller, "assistantV2Provider", provider);
-        ReflectionTestUtils.setField(controller, "assistant", legacy);
+        controller = facade;
     }
 
     private String identity(JwtUtil jwt, AuthService sessions, long id) {
@@ -96,10 +86,10 @@ class DifyLiveIntegrationTest {
 
     @Test void publishedWorkflowReturnsAnswerAndSuccessfulReplayDoesNotCallModelAgain() {
         var request = question("请用一句话说明你目前能做什么。");
-        var result = controller.interpret(request, firstUser).getData();
+        var result = controller.interpret(request, firstUser);
         assertThat(result).containsEntry("provider", "dify").containsEntry("type", "answer");
         assertThat((String) result.get("reply")).isNotBlank();
-        assertThat(controller.interpret(request, firstUser).getData()).isEqualTo(result);
+        assertThat(controller.interpret(request, firstUser)).isEqualTo(result);
         verify(client, times(1)).execute(any(), eq("mes-user-91000001"), any(), any());
         String runId = (String) result.get("runId");
         assertThat(runController.status(runId, firstUser).getData()).containsEntry("status", "SUCCEEDED");
@@ -107,11 +97,10 @@ class DifyLiveIntegrationTest {
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
         assertThatThrownBy(() -> runController.cancel(runId, secondUser))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
-        verifyNoInteractions(legacy);
     }
 
     @Test void realSseBecomesFrontendNdjsonWithOnlyFinalAnswer() throws Exception {
-        var response = controller.interpretStream(question("当前实际库存有多少？请给出具体数量。"), firstUser);
+        var response = controller.stream(question("当前实际库存有多少？请给出具体数量。"), firstUser);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         response.getBody().writeTo(output);
         List<JsonNode> events = readEvents(output);
@@ -123,11 +112,10 @@ class DifyLiveIntegrationTest {
         assertThat(output.toString(StandardCharsets.UTF_8)).doesNotContain("task_id", "node_started", "text_chunk");
         assertThat(output.toString(StandardCharsets.UTF_8).contains(settings.getDify().getApiKey()))
                 .as("no API credential in frontend output").isFalse();
-        verifyNoInteractions(legacy);
     }
 
     @Test void cancellationAfterRealWorkflowStartedHasLocalCancelledStateAndNoSuccessAnswer() throws Exception {
-        var response = controller.interpretStream(question("请介绍 MES 中采购、计划、排产和质检的关系。"), firstUser);
+        var response = controller.stream(question("请介绍 MES 中采购、计划、排产和质检的关系。"), firstUser);
         ByteArrayOutputStream output = new ByteArrayOutputStream() {
             private boolean cancellationRequested;
             @Override public void flush() throws IOException {
@@ -146,13 +134,12 @@ class DifyLiveIntegrationTest {
         String runId = events.get(0).path("runId").asText();
         assertThat(runController.status(runId, firstUser).getData()).containsEntry("status", "CANCELLED");
         // Dify stop is best effort; this test does not claim the provider stopped generating.
-        verifyNoInteractions(legacy);
     }
 
     @Test void unauthenticatedRequestCannotReachDify() {
         assertThatThrownBy(() -> controller.interpret(question("test"), null))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(401));
-        verifyNoInteractions(client, legacy);
+        verifyNoInteractions(client);
     }
 
     @Test void invalidApplicationKeyFailsWithoutLeakingUpstreamDetails() {

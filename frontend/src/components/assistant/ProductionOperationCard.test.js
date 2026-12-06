@@ -22,6 +22,15 @@ const preview = { status: 'PENDING', confirmation: { title: '智能派工', para
 } } }
 const render = (flow, latest = true) => renderToString(vue.createSSRApp(component, { flow, latest }))
 
+test('stock-covered order exposes real quantities and a mixed fulfilment choice without an execute button', async () => {
+  const html=await render({status:'NEEDS_INPUT',planning:{inventoryChoice:{orderId:'CO123',productName:'显示器',demand:25,onHand:65,reserved:5,available:60,stockQty:25,productionQty:0,remainingStock:35}},
+    missingFields:[{name:'fulfillment',label:'履约方式'}],options:{fulfillment:[{value:'STOCK_ONLY',label:'全部用库存'},{value:'MIXED',label:'部分库存 + 部分新生产'},{value:'NEW_PRODUCTION',label:'全部新生产'}]}})
+  for(const text of ['成品在库','65 台','已预留','5 台','账面可用','60 台','25 台','35 台','value="MIXED"','继续预览'])assert.ok(html.includes(text),text)
+  assert.doesNotMatch(html,/确认执行/)
+  const unknown=await render({status:'NEEDS_INPUT',planning:{inventoryChoice:{demand:25,available:60}}})
+  assert.match(unknown,/成品在库<\/dt><dd>—/)
+})
+
 test('the production card renders actual dispatch rows and shows approval only for a current live proposal', async () => {
   const current = await render(preview)
   for (const text of ['PP901', '装配', '操作员&lt;甲&gt;', 'EQ-1', '确认执行']) assert.ok(current.includes(text), text)
@@ -104,4 +113,13 @@ test('current dispatch has selectable eligible operators and avatars, history is
   assert.match(html, /value="second" disabled/)
   assert.doesNotMatch(await render(flow,false), /更换装配操作员/)
   assert.doesNotMatch(await render({ ...flow,uncertainDecision:'APPROVE' }), /更换装配操作员/)
+})
+
+
+test('warehouse map renders actual free/occupied slots and keeps confirmation separate', async () => {
+  const html=await render({status:'NEEDS_INPUT',actionCode:'confirmInbound',fields:{taskId:'IN003'},missingFields:[{name:'slotCode',label:'成品库位'}],planning:{warehouse:{total:2,occupied:1,free:1,zones:[{code:'FG-WH',locations:[{id:'FG-A01',name:'成品架',bins:[{id:'FG-A01-5',rowNo:2,colNo:2,occupied:0},{id:'FG-A01-4',rowNo:2,colNo:1,occupied:1}]}]}]}}})
+  assert.match(html,/成品仓库位图/)
+  assert.match(html,/FG-A01-5 空闲/)
+  assert.match(html,/class="occupied" disabled[^>]*aria-label="FG-A01-4 已占用"/)
+  assert.doesNotMatch(html,/确认执行/)
 })

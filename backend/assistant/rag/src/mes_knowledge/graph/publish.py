@@ -6,6 +6,7 @@ from filelock import FileLock
 from qdrant_client import models
 
 from ..indexing import atomic_json
+from .alignment import VERSION
 
 
 def collect_chunks(vector, manifest):
@@ -25,7 +26,7 @@ def collect_chunks(vector, manifest):
     return chunks
 
 
-def publish_graph(vector, graph, bundle, manifest, *, claims_hash=None):
+def publish_graph(vector, graph, bundle, manifest):
     data_dir = vector.data_dir
     with FileLock(str(data_dir / '.graph-publish.lock'), timeout=1):
         if vector.active()['release_id'] != manifest['release_id']:
@@ -39,12 +40,10 @@ def publish_graph(vector, graph, bundle, manifest, *, claims_hash=None):
             raise ValueError('Graph counts or source mappings differ; active graph preserved')
         if vector.active()['release_id'] != manifest['release_id']:
             raise ValueError('Vector release changed; new graph not published')
-        receipt = {'schema_version': 1, 'graph_release_id': generation,
+        receipt = {'schema_version': 1, 'graph_release_id': generation, 'alignment_version': VERSION,
             'vector_release_id': manifest['release_id'], 'embedding_signature': manifest['embedding_signature'],
             'collection': manifest['collection'], 'domain': 'display_reference', 'status': 'READY',
             'counts': counts, 'entities': bundle['entities'], 'published_at': datetime.now(timezone.utc).isoformat()}
-        if claims_hash:
-            receipt['claims_sha256'] = claims_hash
         target = data_dir / 'graph-releases'
         target.mkdir(exist_ok=True)
         atomic_json(target / (generation + '.json'), receipt)

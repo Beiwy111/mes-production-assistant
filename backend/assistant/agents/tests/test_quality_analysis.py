@@ -25,7 +25,7 @@ def test_quality_and_aftersales_research_is_a_real_fixed_step():
         assert ids.index('context_http') < ids.index('research_http') < ids.index('context_node') < ids.index('agent_node')
         research=next(n['data'] for n in graph['nodes'] if n['id']=='research_http')
         assert research['url'].endswith('/tasks/'+role+'/research')
-        assert research['body']['data'][0]['value']=='{}'
+        assert research['body']['data'][0]['value']==('{{#input_node.task_payload#}}' if role=='QUALITY' else '{}')
 
 def test_task_context_preserves_research_and_upstream_receipt_and_mode():
     m=module('stage5_nodes');d=json.loads(context());d.update(agentId='AFTERSALES',taskId='t',evidence=[],

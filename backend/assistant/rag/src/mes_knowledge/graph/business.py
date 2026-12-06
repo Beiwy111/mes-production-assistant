@@ -14,13 +14,22 @@ NODE_FIELDS = {
     'OrderItem': ('customer_order_item', {'status', 'quantity'}),
     'Plan': ('production_plan', {'status'}),
     'WorkOrder': ('work_order', {'status', 'planned_quantity', 'completed_quantity'}),
-    'Inspection': ('quality_inspection', {'status', 'sample_quantity', 'qualified_quantity', 'unqualified_quantity'}),
+    'Inspection': ('quality_inspection', {'status', 'sample_quantity', 'qualified_quantity', 'unqualified_quantity', 'revision'}),
+    'Dispatch': ('dispatch_task', {'status', 'step_id', 'assigned_quantity', 'completed_quantity'}),
+    'Report': ('work_report', {'status', 'completed_quantity', 'qualified_quantity', 'unqualified_quantity'}),
+    'Receipt': ('inventory_transaction', {'status', 'quantity'}),
 }
 EDGE_FIELDS = {
     'HAS_ITEM': ('Order', 'OrderItem', 'customer_order_item'),
     'PLANNED_AS': ('OrderItem', 'Plan', 'production_plan_item'),
     'HAS_WORK_ORDER': ('Plan', 'WorkOrder', 'work_order'),
     'HAS_INSPECTION': ('WorkOrder', 'Inspection', 'quality_inspection'),
+    'HAS_DISPATCH': ('WorkOrder', 'Dispatch', 'dispatch_task'),
+    'HAS_REPORT': ('WorkOrder', 'Report', 'work_report'),
+    'RECORDED_AS': ('Dispatch', 'Report', 'work_report'),
+    'REPORT_INSPECTED': ('Report', 'Inspection', 'quality_inspection'),
+    'HAS_RECEIPT': ('WorkOrder', 'Receipt', 'inventory_transaction'),
+    'INSPECTED_INBOUND': ('Inspection', 'Receipt', 'inventory_transaction'),
 }
 
 
@@ -144,6 +153,6 @@ def trace_business(data_dir, repository, order, limit=100):
     edges = [e for e in data['edges'][:limit] if e['source'] in ids and e['target'] in ids]
     truncated = len(data['nodes']) > limit or len(data['edges']) > limit or len(edges) != len(data['edges'])
     return {**before, 'nodes':nodes, 'edges':edges, 'complete':not truncated, 'truncated':truncated,
-        'coverage':'ORDER_PLAN_WORK_ORDER_INSPECTION_ONLY',
+        'coverage':'ORDER_PLAN_WORK_ORDER_DISPATCH_REPORT_INSPECTION_RECEIPT' if any(n['kind'] in {'Dispatch','Report','Receipt'} for n in nodes) else 'ORDER_PLAN_WORK_ORDER_INSPECTION_ONLY',
         'limitations':['Maintenance snapshot, not current stock or delivery promise.',
                        'Complete extraction does not imply all business links exist.']}

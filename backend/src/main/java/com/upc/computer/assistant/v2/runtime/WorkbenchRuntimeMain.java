@@ -28,7 +28,7 @@ public final class WorkbenchRuntimeMain {
     public static SqlSessionFactory createIdentityFactory(Map<String,String> env){
         var factory=Stage5RuntimeMain.createFactory(env);if(!factory.getConfiguration().hasMapper(WorkbenchIdentityReadMapper.class))factory.getConfiguration().addMapper(WorkbenchIdentityReadMapper.class);return factory;
     }
-    private static AssistantReadPolicy readPolicy(SqlSessionFactory factory,long owner) {
+    static AssistantReadPolicy readPolicy(SqlSessionFactory factory,long owner) {
         try(SqlSession session=factory.openSession(false)) {
             try {
                 var c=session.getConnection();c.setReadOnly(true);c.setAutoCommit(false);c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
@@ -38,7 +38,7 @@ public final class WorkbenchRuntimeMain {
         } catch(org.springframework.web.server.ResponseStatusException denied){throw new WorkbenchGatewayServer.Failure(403,"BUSINESS_PERMISSION_REQUIRED");}
         catch(Exception unavailable){throw new WorkbenchGatewayServer.Failure(503,"IDENTITY_CHECK_UNAVAILABLE");}
     }
-    private static boolean activeRole(SqlSessionFactory factory,long owner,boolean intake){
+    static boolean activeRole(SqlSessionFactory factory,long owner,boolean intake){
         try(SqlSession session=factory.openSession(false)){
             try{
                 Connection connection=session.getConnection();connection.setReadOnly(true);connection.setAutoCommit(false);

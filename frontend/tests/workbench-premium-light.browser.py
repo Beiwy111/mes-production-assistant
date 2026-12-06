@@ -2,7 +2,7 @@
 import json, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/premium-light');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/premium-light');out.mkdir(parents=True,exist_ok=True)
 report={'viewports':[],'errors':[],'consoleErrors':[],'checks':[]}
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True)

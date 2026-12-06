@@ -5,7 +5,7 @@ from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright
 
-out = Path('docs/ui-verification/planning-migration')
+out = (Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/planning-migration')
 out.mkdir(parents=True, exist_ok=True)
 report = {'cases': [], 'pageErrors': [], 'businessWrites': False}
 password = os.environ['MES_TEST_LOGIN_PASSWORD']

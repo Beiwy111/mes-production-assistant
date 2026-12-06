@@ -56,6 +56,6 @@ def test_parallel_graph_uses_fixed_tools_and_waits_for_every_wave():
     assert all(n['tool_parameters']['run_ref']=={'type':'variable','value':['input_node','run_ref']} for n in tools)
     assert all(n['tool_parameters']['task_goal']=={'type':'variable','value':['input_node','goal']} for n in tools)
     pairs={(e['source'],e['target']) for e in graph['edges']}
-    assert {('wave1','wave2'),('wave2','wave3'),('wave3','finalize_http')}<=pairs
+    assert {('wave1','wave2'),('wave2','wave3'),('wave3','followup_start_http')}<=pairs
     tools[0]['tool_parameters']['run_ref']['value']=['planner_llm','text']
     with pytest.raises(ValueError):m.validate_workflow('SUP',graph)

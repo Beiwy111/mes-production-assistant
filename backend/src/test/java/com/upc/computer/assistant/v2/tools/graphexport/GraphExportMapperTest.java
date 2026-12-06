@@ -5,6 +5,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GraphExportMapperTest {
+    @Test void inboundLinksRequireTheSameSealedIdentityAsCoreConfirmationPlusWorkOrderMaterialAndBatch(){
+        var c=new org.apache.ibatis.session.Configuration();c.addMapper(GraphExportMapper.class);String sql=c.getMappedStatement(GraphExportMapper.class.getName()+".receiptLineage").getBoundSql(Map.of("orderId",1L)).getSql();assertTrue(sql.contains("t.transaction_no=CONCAT('ITQI',q.inspection_id)"));assertTrue(sql.contains("t.related_work_order_id=q.work_order_id"));assertTrue(sql.contains("q.material_id=t.material_id"));assertTrue(sql.contains("t.batch_no=q.batch_no"));
+    }
     @Test void actualMyBatisStatementsAreBoundSelectsWithHardLimitsAndWhitelistedColumns() {
         var configuration = new org.apache.ibatis.session.Configuration(); configuration.addMapper(GraphExportMapper.class);
         for (var method : GraphExportMapper.class.getDeclaredMethods()) {

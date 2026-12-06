@@ -14,6 +14,52 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** HTTP boundary tests: an external workflow is the only substituted dependency. */
 class WorkbenchGatewayServerTest {
+    @Test void multilineCollaborationReasonIsSafeDisplayText() throws Exception {
+        services.includeWorkflow=true;services.collaborationReason="设备报警\n请核查\t运行参数";
+        String response=request("POST","/runs/stream","owner",input("multiline-collaboration")).body();
+        assertFalse(response.contains("RUNTIME_INVALID_OBSERVATION"),response);
+        assertTrue(response.contains("设备报警 请核查 运行参数"),response);
+    }
+    @Test void completedQualityCanStartASeparateReviewWhileWorkflowIsStillRunning() throws Exception {
+        services.includeWorkflow=true;services.restartQuality=true;services.block=true;
+        var response=http.send(builder("POST","/runs/stream","owner",input("quality-review")),HttpResponse.BodyHandlers.ofInputStream());
+        var executor=Executors.newSingleThreadExecutor();
+        try(var reader=new java.io.BufferedReader(new java.io.InputStreamReader(response.body(),StandardCharsets.UTF_8))) {
+            var review=executor.submit(()->{String line;while((line=reader.readLine())!=null)
+                if(line.contains("AGENT_STARTED")&&line.contains("00000000-0000-0000-0000-000000000002"))return line;return null;});
+            assertNotNull(review.get(2,TimeUnit.SECONDS));
+            assertEquals(1,services.release.getCount());
+        } finally {services.release.countDown();executor.shutdownNow();}
+    }
+    @Test void qualityCollaborationRequestAcceptsTheValidatedReasonLimit() throws Exception {
+        services.includeWorkflow=true;services.collaborationReason="质".repeat(600);
+        String response=request("POST","/runs/stream","owner",input("quality-collaboration")).body();
+        assertFalse(response.contains("RUNTIME_INVALID_OBSERVATION"),response);
+        assertTrue(response.contains("COLLABORATION_REQUESTED"),response);
+        assertTrue(response.contains("Final answer"),response);
+        assertFalse(response.contains("SECRET"),response);
+    }
+    @Test void oversizedCollaborationReasonsAreRejected() throws Exception {
+        services.includeWorkflow=true;services.collaborationReason="质".repeat(601);
+        String response=request("POST","/runs/stream","owner",input("invalid-collaboration")).body();
+        assertTrue(response.contains("RUNTIME_INVALID_OBSERVATION"),response);
+    }
+    @Test void retrievalReceiptsReachSseWithOnlyWhitelistedIdentities() throws Exception {
+        services.includeWorkflow=true;services.includeRetrieval=true;
+        var req=HttpRequest.newBuilder(builder("POST","/runs/stream","owner",input("retrieval-trace")),(a,b)->true).header("Accept","text/event-stream").build();
+        var response=http.send(req,HttpResponse.BodyHandlers.ofString());
+        assertEquals(200,response.statusCode());assertTrue(response.body().contains("event: agent_progress"));
+        assertTrue(response.body().contains("RETRIEVAL_STAGE"));assertTrue(response.body().contains("GRAPH_EXPANSION"));
+        assertTrue(response.body().contains("claim:graph:C"));assertTrue(response.body().contains("receiptOnly"));
+        assertFalse(response.body().contains("SECRET"));
+        assertEquals(404,request("GET","/runs/"+services.lastRun,"other",null).statusCode());
+    }
+    @Test void malformedRetrievalEdgesFailClosedAtPublicGateway() throws Exception {
+        services.includeWorkflow=true;services.includeRetrieval=true;services.invalidRetrieval=true;
+        var response=request("POST","/runs/stream","owner",input("invalid-retrieval"));
+        assertTrue(response.body().contains("RUNTIME_INVALID_OBSERVATION"));
+        assertFalse(response.body().contains("foreign-node"));assertFalse(response.body().contains("SECRET"));
+    }
     @Test void auditSurvivesRestartAndStillRequiresFreshOwnerAuthorization(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)throws Exception {
         Clock fixed=Clock.fixed(now.get(),ZoneOffset.UTC);String key="audit-only-test-signing-key-123456";
         server.close();server=new WorkbenchGatewayServer(services,Set.of("100"),fixed,Duration.ofSeconds(3),0,ConversationScopeStore.disabled(),new RunAuditStore(dir,fixed,key));
@@ -393,6 +439,7 @@ class WorkbenchGatewayServerTest {
     }
     HttpResponse<String> request(String method,String path,String token,String body)throws Exception{return http.send(builder(method,path,token,body),HttpResponse.BodyHandlers.ofString());}
     static class FakeServices implements WorkbenchGatewayServer.Services {
+        boolean includeRetrieval,invalidRetrieval;
         final AtomicInteger intakes=new AtomicInteger();
         public long authenticateOrderIntake(String authorization){return 1;}
         public JsonNode orderIntake(long owner,String text,String context){intakes.incrementAndGet();return new ObjectMapper().valueToTree(Map.of("action","ORDER","fields",Map.of("quantity",100),"clearFields",List.of(),"question",""));}
@@ -411,6 +458,8 @@ class WorkbenchGatewayServerTest {
         volatile boolean configured=true,block,failCreation,finishDuringFirstObservation,dataChanged,dependencyFailure,includeWorkflow; volatile String lastRun;
         volatile boolean failObserveAfterResult,invalidateOnCancel,blockFinalObservation;
         volatile boolean delayRunningPoll;
+        volatile String collaborationReason;
+        volatile boolean restartQuality;
         volatile boolean liveTokens;
         final AtomicBoolean finalObservationBlocked=new AtomicBoolean();
         final AtomicInteger delayedPolls=new AtomicInteger();
@@ -430,7 +479,14 @@ class WorkbenchGatewayServerTest {
             }
             boolean capturedRunning=finishDuringFirstObservation&&observations.incrementAndGet()==1;
             var snapshot=new ObjectMapper().createObjectNode();
+            int qualityPoll=restartQuality?observations.incrementAndGet():0;
             snapshot.putArray("tasks").add(new ObjectMapper().valueToTree(Map.of("agentId","ORDER","status",delayRunningPoll&&cancelled.get()?"CANCELLED":block||capturedRunning?"RUNNING":"COMPLETED","summary","Observed","evidence",dataChanged||delayRunningPoll?List.of(Map.of("value","OLD_EVIDENCE")):List.of(),"startedAt","2026-11-09T00:00:00Z")));
+            if(restartQuality) {
+                snapshot.putArray("tasks").addObject().put("agentId","QUALITY").put("status","COMPLETED")
+                    .put("taskId","00000000-0000-0000-0000-000000000001");
+                if(qualityPoll>1)snapshot.withArray("tasks").addObject().put("agentId","QUALITY").put("status","RUNNING")
+                    .put("taskId","00000000-0000-0000-0000-000000000002");
+            }
             if(includeWorkflow) {
                 var workflow=snapshot.putObject("workflow").put("invalidated",invalidateOnCancel&&cancelled.get()).put("rawPrompt","SECRET").put("runId","SECRET");
                 var plan=workflow.putObject("plan").put("action","QUERY").put("confirmedAt","2026-11-09T00:00:00Z").put("question","SECRET");
@@ -439,6 +495,24 @@ class WorkbenchGatewayServerTest {
                 workflow.putArray("events").addObject().put("seq",1).put("kind","PLAN_CONFIRMED").put("agentId","SUP")
                     .put("status","COMPLETED").put("label","确认计划").put("detail","已确认")
                     .put("at","2026-11-09T00:00:00Z").put("secret","SECRET");
+                if(collaborationReason!=null) {
+                    workflow.withArray("events").addObject().put("seq",2).put("kind","COLLABORATION_REQUESTED").put("agentId","QUALITY")
+                        .put("status","COMPLETED").put("label","质量专家请求设备协查").put("detail",collaborationReason)
+                        .put("at","2026-11-09T00:00:00Z").put("secret","SECRET");
+                }
+                if(qualityPoll>1)workflow.withArray("events").addObject().put("seq",2).put("kind","AGENT_STARTED").put("agentId","QUALITY")
+                    .put("status","RUNNING").put("label","质量复核").put("detail","结合设备证据复核").put("at","2026-11-09T00:00:00Z")
+                    .put("taskId","00000000-0000-0000-0000-000000000002");
+                if(includeRetrieval) {
+                    var event=workflow.withArray("events").addObject().put("seq",2).put("kind","RETRIEVAL_STAGE").put("agentId","ORDER")
+                        .put("status","COMPLETED").put("label","知识检索阶段").put("detail","同步检索完成回执").put("at","2026-11-09T00:00:00Z");
+                    var receipt=new ObjectMapper().valueToTree(KnowledgeRetrievalTrace.boundary("GRAPH_EXPANSION","COMPLETED"));
+                    ((com.fasterxml.jackson.databind.node.ObjectNode)receipt).put("receiptOnly",true).put("rawSql","SECRET");
+                    ((com.fasterxml.jackson.databind.node.ObjectNode)receipt).putArray("nodeIds").add("entity:graph:MURA").add("claim:graph:C");
+                    ((com.fasterxml.jackson.databind.node.ObjectNode)receipt).withArray("edges").addObject().put("from",invalidRetrieval?"foreign-node":"entity:graph:MURA")
+                        .put("to","claim:graph:C").put("label","主语").put("rawText","SECRET");
+                    event.set("retrieval",receipt);
+                }
             }
             if(capturedRunning){firstObservation.countDown();assertTrue(workflowReturning.await(2,TimeUnit.SECONDS));Thread.sleep(100);}
             if(poll==2) {

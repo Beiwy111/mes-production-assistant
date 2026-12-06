@@ -14,7 +14,7 @@ const sources = computed(() => [
   ...(props.canIngest ? [{ id:'all', label:'全部可访问资料', icon:Database }] : []),
   { id: 'catalog', label: '公开知识库总览', icon: Database },
   { id: 'search', label: '公开资料检索', icon: FileSearch },
-  ...(props.canIngest ? [{ id: 'uploads', label: '入库资料', icon: FolderOpen }] : []),
+  ...(props.canIngest ? [{ id: 'uploads', label: '我的私有库', icon: FolderOpen }] : []),
   { id: 'turn', label: '当前回答证据', icon: MessagesSquare },
 ])
 const modes = [

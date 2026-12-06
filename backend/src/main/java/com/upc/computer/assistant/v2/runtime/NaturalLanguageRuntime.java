@@ -11,12 +11,14 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** Natural-language run state. Plans select only fixed queries; model prose is never authoritative. */
-public final class NaturalLanguageRuntime {
+public final class NaturalLanguageRuntime implements AutoCloseable {
     public interface Access { Map<String,Object> apply(long owner,Function<Data,Map<String,Object>> operation); }
     public interface Research {
         Map<String,Object> retrieve(String role,List<Map<String,Object>> evidence);
         default Map<String,Object> retrieveQuestion(String query) {return Map.of("status","NOT_CONFIGURED","hits",List.of(),"graph_paths",List.of());}
         default Map<String,Object> retrievePlanned(String query,boolean graph) {return retrieveQuestion(query);}
+        default Map<String,Object> retrieveAuthorized(String query,boolean graph,AssistantReadPolicy policy) {return retrievePlanned(query,graph);}
+        default boolean validateUploads(Map<String,Object> bundle,AssistantReadPolicy policy) {return true;}
         default Map<String,Object> retrieveExperience(String query,String domain) {return Map.of("status","NOT_CONFIGURED","hits",List.of(),"graph_paths",List.of());}
     }
     public record Data(NaturalBusinessReadMapper overview,AiDeliveryQueryService delivery,AssistantReadPolicy policy) {
@@ -38,6 +40,45 @@ public final class NaturalLanguageRuntime {
     private final Research research;
     private final ConversationScopeStore contextStore;
     private final Map<String,Run> runs=new LinkedHashMap<>();
+    private final QualityFollowupService followups=new QualityFollowupService(Clock.systemUTC(),Duration.ofSeconds(240),new QualityFollowupService.Host(){
+        public void verify(String ref){synchronized(NaturalLanguageRuntime.this){require(ref);}}
+        public Map<String,Object> equipmentEvidence(String ref){
+            Run run;synchronized(NaturalLanguageRuntime.this){run=require(ref);}
+            return access.apply(run.owner,d->{if(!d.policy().fingerprint().equals(run.policy.fingerprint()))throw error(403,"PERMISSION_CHANGED");return QualityEquipmentEvidence.read(d,run.inspectionNo);});
+        }
+        public void event(String ref,String role,String taskRef,String stage,String kind,String status,String detail){synchronized(NaturalLanguageRuntime.this){
+            Run run=require(ref);
+            for(String eventKind:List.of(kind,kind.equals("AGENT_STARTED")?"STEP_STARTED":"STEP_COMPLETED")){
+                var event=workflowEvent(run,null,eventKind,status,stage.equals("QUALITY_REVIEW")?"质量复核":"A2A 设备协查",detail);
+                if(event!=null){event.put("agentId",role);event.put("taskId",taskRef);event.put("toolCallId",taskRef);event.put("toolId",stage);event.put("collaboration",true);}
+            }
+        }}
+    });
+    public void configureQualityCollaboration(QualityFollowupService.Transport transport){followups.configure(transport);}
+    @Override public void close(){followups.close();}
+    public synchronized Map<String,Object> qualityFollowupStart(String ref){
+        Run run=require(ref);requirePlan(run);recheckUploads(run);
+        if(run.workflowInvalidated)return invalidatedCollaboration(run);
+        if(followups.exists(ref))return followups.observe(ref);
+        if(run.result!=null)throw error(409,"RUN_FINALIZED");
+        Task quality=run.tasks.get("QUALITY");
+        if(quality==null||quality.receipt==null||quality.analysis==null||!(quality.analysis.get("collaborationRequests") instanceof List<?> requests)||requests.isEmpty())
+            return followups.skip(ref,"SKIPPED","本次没有需要执行的设备协查请求。");
+        if(run.inspectionNo==null||!run.policy.allows("PRODUCTION")||!run.policy.allows("EQUIPMENT")||run.policy.customer()!=null||run.policy.operator()!=null)
+            return followups.skip(ref,"BLOCKED","未确认具体检验对象或缺少相关设备查询权限，保留质量初查。");
+        var trace=run.evidence.get("INSPECTION_TRACE");
+        if(trace==null||!QualityEquipmentEvidence.eligible(data(trace)))return followups.skip(ref,"BLOCKED","本次未取得可关联到具体设备的质量异常证据，不能扩大查询范围。");
+        var request=(Map<?,?>)requests.get(0);
+        if(!(request.get("evidenceRefs") instanceof List<?> refs)||!refs.contains(trace.get("queryRef")))return followups.skip(ref,"BLOCKED","协查请求未引用本检验单的业务证据。");
+        workflowEvent(run,quality,"COLLABORATION_REQUESTED","COMPLETED","质量专家请求设备协查",String.valueOf(request.get("reason")));
+        return followups.start(ref,quality.receipt,String.valueOf(request.get("reason")));
+    }
+    public synchronized Map<String,Object> qualityFollowupObserve(String ref){Run run=lookup(ref);authorize(run);recheckUploads(run);if(run.workflowInvalidated)return invalidatedCollaboration(run);if(run.cancelled)followups.stop(ref,"CANCELLED");return followups.observe(ref);}
+    public synchronized Map<String,Object> qualityFollowupTimeout(String ref){Run run=require(ref);recheckUploads(run);return run.workflowInvalidated?invalidatedCollaboration(run):followups.stop(ref,"TIMED_OUT");}
+    private static Map<String,Object> invalidatedCollaboration(Run run){return object("runRef",run.ref,"sourceMode",SOURCE,"state","DATA_CHANGED","terminal",true,"reason","协作证据已变化，需重新查询。");}
+    public Map<String,Object> begin(String ref,String role,String taskRef){return taskRef==null?begin(ref,role):followups.begin(ref,role,taskRef);}
+    public Map<String,Object> research(String ref,String role,String taskRef){return taskRef==null?research(ref,role):followups.begin(ref,role,taskRef);}
+    public Map<String,Object> complete(String ref,String role,String taskRef,JsonNode input){return taskRef==null?complete(ref,role,input):followups.complete(ref,role,taskRef,text(input,"summary",6000));}
     public NaturalLanguageRuntime(Clock clock,Access access) { this(clock,access,(role,evidence)->Map.of("status","NOT_CONFIGURED","hits",List.of(),"graph_paths",List.of())); }
     public NaturalLanguageRuntime(Clock clock,Access access,Research research) {this(clock,access,research,ConversationScopeStore.disabled());}
     public NaturalLanguageRuntime(Clock clock,Access access,Research research,ConversationScopeStore contextStore) { this.clock=clock;this.access=access;this.research=research;this.contextStore=Objects.requireNonNull(contextStore); }
@@ -55,7 +96,7 @@ public final class NaturalLanguageRuntime {
                 Run prior=require(previousRef);
                 if(prior.owner!=owner)throw error(403,"PREVIOUS_RUN_FORBIDDEN");
                 if(Objects.equals(prior.policy.fingerprint(),((AssistantReadPolicy)permission.get("policy")).fingerprint())) previous=object("userQuery",prior.userQuery,"plan",prior.plan,"scope",scope(prior),"reply",prior.result==null?null:prior.result.get("reply"),
-                    "referenceDay",prior.referenceDay.toString(),"businessSelection",prior.displayedBusiness,"displayedInspections",prior.displayedInspections,"displayedOrders",prior.displayedOrders,"displayedWorkOrders",prior.displayedWorkOrders,"completedGeneral",prior.result!=null&&"EVIDENCE_READY".equals(prior.result.get("verdict"))&&intents(prior).equals(List.of("GENERAL")),
+                    "referenceDay",prior.referenceDay.toString(),"querySelections",prior.querySelections,"businessSelection",prior.displayedBusiness,"displayedInspections",prior.displayedInspections,"displayedOrders",prior.displayedOrders,"displayedWorkOrders",prior.displayedWorkOrders,"completedGeneral",prior.result!=null&&"EVIDENCE_READY".equals(prior.result.get("verdict"))&&intents(prior).equals(List.of("GENERAL")),
                     "awaitingOrderInput",prior.awaitingOrderInput&&prior.result!=null&&"CLARIFY".equals(prior.result.get("verdict")));
                 if(previous!=null)replay=prior.completedRead;
             } catch(ResponseStatusException absent) {
@@ -71,6 +112,7 @@ public final class NaturalLanguageRuntime {
             }
         }
         runs.values().removeIf(r->!r.expires.isAfter(clock.instant()));
+        followups.retain(Set.copyOf(runs.keySet()));
         if(runs.size()>=64)throw error(429,"CAPACITY_REACHED");
         Run run=new Run(UUID.randomUUID().toString(),query,owner,clock.instant().plusSeconds(600),previous);
         run.policy=(AssistantReadPolicy)permission.get("policy");run.replay=replay;
@@ -84,6 +126,7 @@ public final class NaturalLanguageRuntime {
             throw error(409,"PLAN_ALREADY_SET");
         }
         Set<String> actual=new HashSet<>(); input.fieldNames().forEachRemaining(actual::add);
+        actual.remove("querySpec");
         if(!actual.equals(FIELDS))throw error(400,"INVALID_PLAN");
         String action=text(input,"action",20),period=text(input,"period",20);
         if(!Set.of("QUERY","CLARIFY","UNSUPPORTED").contains(action)||!Set.of("CURRENT","TODAY","LAST_7_DAYS","THIS_MONTH").contains(period))throw error(400,"INVALID_PLAN");
@@ -98,6 +141,16 @@ public final class NaturalLanguageRuntime {
         String question=input.get("question").asText().trim();
         if(action.equals("QUERY")&&intents.isEmpty()||!action.equals("QUERY")&&question.isBlank())throw error(400,"INVALID_PLAN");
         run.planInput=input.deepCopy();
+        if(input.hasNonNull("querySpec"))return planQuerySpec(run,input,intents,action,pk,number,keyword,period,question);
+        if(UploadKnowledgeClient.requested(run.query) && !run.query.matches("(?s).*(删除|替换|重新上传|上传文件|新建知识库).*")) {
+            action="QUERY";
+            question="";
+            intents=List.of(KnowledgeEvidenceClient.needsGraph(run.query)?"GRAPH_KNOWLEDGE":"KNOWLEDGE");
+            pk=null;number=null;keyword=null;period="CURRENT";
+            run.plan=object("action",action,"intents",intents,"orderPk",null,"orderNo",null,"keyword",null,"period",period,"question",question);
+            run.required=List.of("QUALITY");
+            return confirmPlan(run,action);
+        }
         // Resolve document type before any set/overview shortcut. A QI number is an inspection
         // even if the user calls it an order. Keep every independently stated filter and permission.
         var documentIds=INSPECTION_NO.matcher(run.query).results().map(m->m.group().toUpperCase(Locale.ROOT)).distinct().toList();
@@ -126,6 +179,16 @@ public final class NaturalLanguageRuntime {
         boolean semanticRows=intents.stream().anyMatch(BusinessSelection.INTENTS::contains);
         boolean refers=BusinessSelection.refers(run.query);
         boolean drill=BusinessSelection.dispatch(run.query)||BusinessSelection.material(run.query);
+        boolean deliveryFollowup=refers&&OrderDeliveryCondition.requested(run.query)
+            &&intents.stream().allMatch(Set.of("ORDER","DELIVERY","ROWS_FILTER")::contains);
+        if(deliveryFollowup) {
+            if(cohort==null||!cohort.domain().equals("ORDER")||drill) {
+                run.plan=object("action","CLARIFY","intents",List.of("ORDER"),"orderPk",null,"orderNo",null,"keyword",null,"period","CURRENT",
+                    "question","请先明确要筛选的订单集合；确认逾期订单后可继续查询其中的派工或物料。");
+                return confirmPlan(run,"CLARIFY");
+            }
+            intents=List.of("ORDER");semanticRows=false;action="QUERY";question="";
+        }
         if((intents.contains("INVENTORY") || cohort!=null && cohort.domain().equals("INVENTORY") && semanticRows)
                 && InventoryCategory.genericKeyword(keyword) && InventoryCategory.hasCategoryTerms(run.query))keyword=null;
         boolean selectorFollowup=cohort!=null && refers && cohort.domain().equals("INVENTORY")
@@ -134,9 +197,9 @@ public final class NaturalLanguageRuntime {
         boolean ellipticalFilter=cohort!=null && run.query.matches("(?:还有|那|那还有)?哪些(?:还|已经|是|尚|仍|没有|没|有|已|在|未|待).*")
                 && !run.query.matches(".*(?:检验|质检|订单|工单|库存|设备|售后).*")
                 && !"ALL".equals(BusinessQueryFilter.criterion(cohort.domain(),run.query));
-        if(semanticRows || ellipticalFilter || cohort!=null && refers && (drill||resume||selectorFollowup||!"ALL".equals(BusinessQueryFilter.criterion(cohort.domain(),run.query))) && !DisplayedWorkOrders.qualityFollowup(run.query)
+        if(!deliveryFollowup&&(semanticRows || ellipticalFilter || cohort!=null && refers && (drill||resume||selectorFollowup||!"ALL".equals(BusinessQueryFilter.criterion(cohort.domain(),run.query))) && !DisplayedWorkOrders.qualityFollowup(run.query)
                 || cohort==null && refers && (drill||resume) && !(run.previous!=null&&run.previous.get("displayedInspections") instanceof List<?>)
-                    && !run.query.matches("(?is).*(?:检验|质检|WO[0-9]|SO[0-9]).*")){
+                    && !run.query.matches("(?is).*(?:检验|质检|WO[0-9]|SO[0-9]).*"))){
             run.sourcePlanInput=input.deepCopy();
             return planSelection(run,cohort,intents,pk,number,period,keyword);
         }
@@ -225,9 +288,24 @@ public final class NaturalLanguageRuntime {
             }
         }
         boolean materialRisk=Pattern.compile("(?:订单|跨单).*(?:共享物料|物料竞争|(?:竞争|争用|共用|共享).{0,9}(?:物料|库存))").matcher(run.query).find();
+        boolean deliveryConditionRequested=OrderDeliveryCondition.requested(run.query)&&pk==null&&number==null
+            &&!intents.isEmpty()&&intents.stream().allMatch(Set.of("ORDER","DELIVERY")::contains);
+        if(deliveryConditionRequested&&!action.equals("UNSUPPORTED")) {
+            try {
+                run.deliveryCondition=OrderDeliveryCondition.parse(run.query);
+                action="QUERY";intents=List.of("ORDER");question="";
+                if(OrderDeliveryCondition.filterKeyword(keyword))keyword=null;
+            } catch(IllegalArgumentException invalid) {
+                run.plan=object("action","CLARIFY","intents",List.of("ORDER"),"orderPk",null,"orderNo",null,"keyword",null,"period","CURRENT","question",invalid.getMessage());
+                return confirmPlan(run,"CLARIFY");
+            }
+        }
         boolean capacityRisk=Pattern.compile("(?:订单|派工|排程|排产).*(?:产能冲突|资源冲突|设备冲突|人员冲突|排程重叠)").matcher(run.query).find();
-        run.crossOrderRisk=(materialRisk||capacityRisk||Pattern.compile("跨订单.*(?:风险|共享|物料|产能|冲突)|订单.*(?:风险分析|交付风险)|哪些订单.*风险").matcher(run.query).find())&&pk==null&&number==null;
-        if(run.crossOrderRisk&&intents.stream().allMatch(Set.of("ORDER","DELIVERY","INVENTORY","PRODUCTION")::contains)&&!action.equals("UNSUPPORTED")){action="QUERY";intents=new ArrayList<>(List.of("ORDER"));question="";}
+        run.crossOrderRisk=(run.deliveryCondition!=null||materialRisk||capacityRisk||Pattern.compile("跨订单.*(?:风险|共享|物料|产能|冲突)|订单.*(?:风险分析|交付风险)|哪些订单.*风险").matcher(run.query).find())&&pk==null&&number==null;
+        if(run.deliveryCondition!=null&&(materialRisk||capacityRisk)) {
+            run.crossOrderRisk=false;action="CLARIFY";question="请先查询逾期订单，确认订单集合后再查询这些订单的物料或派工；不会将非逾期订单混入分析。";
+        }
+        else if(run.crossOrderRisk&&intents.stream().allMatch(Set.of("ORDER","DELIVERY","INVENTORY","PRODUCTION")::contains)&&!action.equals("UNSUPPORTED")){action="QUERY";intents=new ArrayList<>(List.of("ORDER"));question="";}
         else run.crossOrderRisk=false;
         boolean simpleOtherStock=run.query.strip().matches("(?:那|那么)?(?:其他|其它|其余|剩余)(?:的)?物料(?:库存|的库存)?(?:有多少|还有多少|呢)?[？?。]?");
         boolean stockFollowup=run.query.strip().matches("(?:其中|这些|上述)(?:的)?可用库存(?:有多少)?[？?。]?");
@@ -317,6 +395,11 @@ public final class NaturalLanguageRuntime {
             catch(IllegalArgumentException invalid) {invalidSelectors=true;}
             if(run.selectors.containsKey("batch_no"))dateText=BusinessSelectors.BATCH_CODE.matcher(dateText).replaceAll(" ");
             if(keyword!=null&&(keyword.equalsIgnoreCase(run.selectors.get("equipment_code"))||keyword.equalsIgnoreCase(run.selectors.get("batch_no"))))keyword=null;
+            if(run.deliveryCondition!=null) {
+                String scoped=OrderDeliveryCondition.dateScopeText(dateText);
+                if(!scoped.equals(dateText)&&period.equals("TODAY"))period="CURRENT";
+                dateText=scoped;
+            }
             boolean otherStock=BusinessSelectors.otherMaterials(run.query)&&intents.contains("INVENTORY");
             if(otherStock||stockFollowup) {
                 if(run.previous==null||!(run.previous.get("scope") instanceof Map<?,?> prior)||!Boolean.TRUE.equals(prior.get("confirmed"))
@@ -364,6 +447,7 @@ public final class NaturalLanguageRuntime {
             }
             run.criteria=Map.copyOf(criteria);
             String filterQuery=BusinessQueryFilter.supportedTextRemoved(intents,dateText);
+            if(run.deliveryCondition!=null)filterQuery=OrderDeliveryCondition.removeCondition(filterQuery);
             if(run.inspectionNo!=null)filterQuery=INSPECTION_NO.matcher(filterQuery).replaceAll(" ");
             if(run.inspectionNo!=null)filterQuery=filterQuery.replaceAll("(?:判定|设备|检验|质检|工单|报工|派工)(?:的)?状态(?!\\s*(?:为|是(?!否)|等于|[:：=]|不?合格))","关联记录");
             boolean keywordGrounded=keyword==null||keyword.equals(run.inspectionNo)||dateText.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
@@ -432,14 +516,14 @@ public final class NaturalLanguageRuntime {
         // Legacy single-domain follow-ups (e.g. a new time window) still use the normal
         // selector/date parser. Intersect its predicates with the previously displayed IDs.
         if(action.equals("QUERY") && cohort!=null && refers && intents.equals(List.of(cohort.domain()))
-                && run.order==null && run.workOrder==null && !run.crossOrderRisk && !BusinessSelectors.otherMaterials(run.query))
+                && run.order==null && run.workOrder==null && (!run.crossOrderRisk||run.deliveryCondition!=null) && !BusinessSelectors.otherMaterials(run.query))
             run.selection=cohort;
         run.awaitingOrderInput=action.equals("CLARIFY")&&!intents.isEmpty()&&Pattern.compile("订单|交付|order",Pattern.CASE_INSENSITIVE).matcher(run.query).find()
             &&question.contains("订单")&&Pattern.compile("提供|输入|明确|核对").matcher(question).find();
         if(action.equals("QUERY")) {
             Set<String> required=new HashSet<>();
             for(String intent:intents)required.add(role(intent));
-            if(run.crossOrderRisk&&run.order==null) {
+            if(run.crossOrderRisk&&run.order==null&&(run.deliveryCondition==null||materialRisk||capacityRisk)) {
                 if((materialRisk||!capacityRisk)&&ResourceRiskQueries.allowed(run.policy,"RESOURCE_MATERIAL"))required.add("SUPPLY");
                 if((capacityRisk||!materialRisk)&&ResourceRiskQueries.allowed(run.policy,"RESOURCE_CAPACITY"))required.add("PRODUCTION");
             }
@@ -447,6 +531,27 @@ public final class NaturalLanguageRuntime {
             if(run.policy.adminRole()&&run.order!=null&&intents.contains("AFTERSALES"))required.add("QUALITY");
             run.required=ROLE_ORDER.stream().filter(required::contains).toList();
         }
+        return confirmPlan(run,action);
+    }
+    private Map<String,Object> planQuerySpec(Run run,JsonNode input,List<String> intents,String action,String pk,String number,String keyword,String period,String question) {
+        run.sourcePlanInput=input.deepCopy();
+        try {
+            if(!action.equals("QUERY")||pk!=null||number!=null||keyword!=null||!period.equals("CURRENT"))
+                throw new IllegalArgumentException("组合查询需要将全部条件放入同一查询计划，不能混用旧范围字段。");
+            var spec=BusinessQuerySpec.parse(input.get("querySpec"));
+            if(!new HashSet<>(spec.domains()).equals(new HashSet<>(intents)))throw new IllegalArgumentException("查询领域与筛选条件不一致，请明确要查询的业务记录。");
+            if(spec.domains().stream().anyMatch(domain->!run.policy.allows(domain))||BusinessReadIntent.crossCustomerDisclosure(run.query)) {
+                action="UNSUPPORTED";question="当前账号没有所请求业务范围的查询权限。";
+            } else {
+                if(spec.mode().equals("NEW")&&BusinessSelection.refers(run.query))
+                    throw new IllegalArgumentException("这次问题指向前面的记录，请明确是在上一轮结果内筛选，还是按新范围查询。");
+                run.queryBindings=GeneralBusinessQuery.bind(spec,run.previous);run.querySpec=GeneralBusinessQuery.inherit(spec,run.previous);
+                run.required=ROLE_ORDER.stream().filter(r->spec.domains().stream().anyMatch(d->role(d).equals(r))).toList();
+                question="";
+            }
+        }catch(IllegalArgumentException invalid){action="CLARIFY";question=invalid.getMessage();run.querySpec=null;run.queryBindings=Map.of();run.required=List.of();}
+        run.plan=object("action",action,"intents",List.copyOf(intents),"orderPk",null,"orderNo",null,"keyword",null,"period","CURRENT","question",question);
+        if(run.querySpec!=null)run.plan.put("querySpec",run.querySpec.json());
         return confirmPlan(run,action);
     }
     private Map<String,Object> planSelection(Run run,BusinessSelection selected,List<String> intents,String pk,String number,String period,String keyword) {
@@ -754,33 +859,40 @@ public final class NaturalLanguageRuntime {
                 if(!"FOUND".equals(trace.get("status")) || !planned && !BusinessReadIntent.inspectionDiagnosis(run.query))return task.started;
                 knowledgeQuestion=BusinessReadIntent.inspectionResearchQuestion(trace);explicitGraph=true;
             } else if(!planned && !locatedAnomaly && !Pattern.compile("分析|问题|原因|诊断|排查|方法|规范|经验|案例|建议|追溯|图谱|关联").matcher(run.query).find())return task.started;
-            researchLabel=knowledgeQuestion!=null&&!explicitGraph?"检索 Qdrant 公开资料":"检索公开 RAG / GraphRAG";
+            researchLabel=knowledgeQuestion!=null&&!explicitGraph?"检索授权知识资料":"检索授权 RAG / GraphRAG";
             task.researchRunning=true;step(run,task,"SOP_LOOKUP","核对已批准的企业 SOP","RUNNING","按账号权限、有效版本及适用范围核对");
         }
-        var sop=ApprovedSopStore.inspect(sopQuestion(run),run.policy,LocalDate.now(clock.withZone(ZONE)));
+        var sop=UploadKnowledgeClient.requested(run.query)?Map.<String,Object>of("status","NO_MATCHES","hits",List.of()):ApprovedSopStore.inspect(sopQuestion(run),run.policy,LocalDate.now(clock.withZone(ZONE)));
         synchronized(this) {
             require(ref);
             task.sop=sop;task.started.put("approvedSopEvidence",sop);
             boolean matched="MATCHES".equals(sop.get("status"));
             step(run,task,"SOP_LOOKUP","核对已批准的企业 SOP","UNAVAILABLE".equals(sop.get("status"))?"FAILED":"COMPLETED",
                 matched?"已找到有权引用的有效文件段落":"未取得可引用的企业 SOP 段落");
-            if(matched&&intents(run).equals(List.of("KNOWLEDGE"))){
+            if(matched&&intents(run).equals(List.of("KNOWLEDGE"))&&!UploadKnowledgeClient.requested(run.query)){
                 task.researchRunning=false;
                 return task.started;
             }
             step(run,task,"KNOWLEDGE_RETRIEVAL",researchLabel,"RUNNING","正在检索公开资料");
+            retrievalEvent(run,task,KnowledgeRetrievalTrace.boundary("KNOWLEDGE_RETRIEVAL","RUNNING"));
         }
         Map<String,Object> bundle;
-        try {bundle=knowledgeQuestion==null?research.retrieve(role,evidence):research.retrievePlanned(knowledgeQuestion,explicitGraph);}catch(Exception unavailable){bundle=object("status","UNAVAILABLE","hits",List.of(),"graph_paths",List.of(),"limitations",List.of("知识服务不可用，保留业务证据"));}
+        try {bundle=knowledgeQuestion==null?research.retrieve(role,evidence):research.retrieveAuthorized(knowledgeQuestion,explicitGraph,run.policy);}catch(Exception unavailable){bundle=object("status","UNAVAILABLE","hits",List.of(),"graph_paths",List.of(),"limitations",List.of("知识服务不可用，保留业务证据"));}
         synchronized(this) {
             require(ref);if(run.result!=null)throw error(409,"RUN_FINALIZED");
             task.knowledge=new LinkedHashMap<>(bundle);task.researchRunning=false;task.started.put("knowledgeEvidence",task.knowledge);
+            retrievalEvent(run,task,KnowledgeRetrievalTrace.boundary("KNOWLEDGE_RETRIEVAL",
+                Set.of("MATCHES","NO_MATCHES").contains(String.valueOf(bundle.get("status")))?"COMPLETED":"FAILED"));
+            var retrievalStages=KnowledgeRetrievalTrace.receipts(task.knowledge);
+            task.knowledge.put("retrieval_stages",retrievalStages);
+            for(var receipt:retrievalStages)retrievalEvent(run,task,receipt);
             String status=String.valueOf(bundle.get("status"));
             int hits=bundle.get("hits") instanceof List<?> list?list.size():0;int paths=bundle.get("graph_paths") instanceof List<?> list?list.size():0;
             boolean retrieved=Set.of("MATCHES","NO_MATCHES").contains(status);
             step(run,task,"KNOWLEDGE_RETRIEVAL",researchLabel,retrieved?"COMPLETED":"FAILED",
                 retrieved?"可引用片段 "+hits+" 条，图谱关系 "+paths+" 条":"知识检索未成功，保留业务证据");
             step(run,task,"ANALYSIS","结合证据形成分析","RUNNING","区分记录发现、原因假设与验证建议");
+            retrievalEvent(run,task,KnowledgeRetrievalTrace.boundary("ANSWER","RUNNING"));
             return task.started;
         }
     }
@@ -810,11 +922,16 @@ public final class NaturalLanguageRuntime {
         receipt.put("commentaryTrust","UNTRUSTED_MODEL_COMMENTARY");receipt.put("completedAt",clock.instant().toString());
         if(task.analysis!=null)receipt.put("analysis",task.analysis);
         task.receipt=receipt;
+        if(task.knowledge!=null)retrievalEvent(run,task,KnowledgeRetrievalTrace.boundary("ANSWER",invalidAnalysis?"FAILED":"COMPLETED"));
         workflowEvent(run,task,"AGENT_COMPLETED","COMPLETED","角色任务结束","已记录本次任务结果");
         return receipt;
     }
     public synchronized Map<String,Object> finalizeRun(String ref) {
-        Run run=require(ref);requirePlan(run);if(run.result!=null)return run.result;
+        Run run=require(ref);requirePlan(run);if(run.result!=null){recheckUploads(run);return run.result;}
+        if(followups.pending(ref))throw error(409,"COLLABORATION_INCOMPLETE");
+        if(!followups.exists(ref)&&run.tasks.get("QUALITY")!=null&&run.tasks.get("QUALITY").analysis!=null
+            &&run.tasks.get("QUALITY").analysis.get("collaborationRequests") instanceof List<?> requests&&!requests.isEmpty())
+            throw error(409,"COLLABORATION_DECISION_REQUIRED");
         List<String> absent=run.required.stream().filter(r->!run.tasks.containsKey(r)||run.tasks.get(r).receipt==null).toList();
         if(absent.isEmpty()&&!run.summarizing) {
             workflowEvent(run,null,"SUMMARIZING","RUNNING","汇总业务证据","正在复核并汇总本次结果");
@@ -847,10 +964,14 @@ public final class NaturalLanguageRuntime {
             }
             return Map.of();
         });
+        if(!followups.unchanged(ref))changed[0]=true;
+        if(!uploadsCurrent(run))changed[0]=true;
+        var followupState=followups.observe(ref);
+        if(!Set.of("NOT_STARTED","SKIPPED","COMPLETED").contains(followupState.get("state")))missing.add("QUALITY_COLLABORATION_"+followupState.get("state"));
         String action=(String)run.plan.get("action");
-        if(run.tasks.values().stream().anyMatch(task->task.sop!=null&&!task.sop.equals(
+        if(!UploadKnowledgeClient.requested(run.query)&&run.tasks.values().stream().anyMatch(task->task.sop!=null&&!task.sop.equals(
                 ApprovedSopStore.inspect(sopQuestion(run),run.policy,LocalDate.now(clock.withZone(ZONE))))))changed[0]=true;
-        boolean unresolved=missing.stream().anyMatch(issue->issue.startsWith("CONTRADICTORY_")||issue.startsWith("CONFLICTING_")||issue.startsWith("UNRESOLVED_")||issue.startsWith("UNVERIFIED_")||issue.contains("TRUNCATED_")||issue.startsWith("SOURCE_RECORD_LIMIT_"));
+        boolean unresolved=missing.stream().anyMatch(issue->issue.startsWith("QUALITY_COLLABORATION_")||issue.startsWith("CONTRADICTORY_")||issue.startsWith("CONFLICTING_")||issue.startsWith("UNRESOLVED_")||issue.startsWith("UNVERIFIED_")||issue.contains("TRUNCATED_")||issue.startsWith("SOURCE_RECORD_LIMIT_"));
         String verdict=!action.equals("QUERY")?action:changed[0]?"DATA_CHANGED":!absent.isEmpty()?"INCOMPLETE":usesDelivery(run)||unresolved?"INSUFFICIENT_EVIDENCE":"EVIDENCE_READY";
         if(changed[0]){facts.clear();missing.add("REFRESH_RUN_REQUIRED");}
         var explanations=changed[0]?List.of():run.tasks.entrySet().stream().filter(e->e.getValue().receipt!=null)
@@ -862,6 +983,22 @@ public final class NaturalLanguageRuntime {
             "resultRefs",run.tasks.values().stream().filter(t->t.receipt!=null).map(t->t.receipt.get("resultRef")).toList(),
             "expertExplanations",explanations,"knowledgeExplanations",List.of(),"revalidation",revalidation.get(),"reply",reply(run,verdict,facts));
         result.put("analyses",changed[0]?List.of():run.tasks.values().stream().filter(t->t.analysis!=null).map(t->t.analysis).toList());
+        if(followups.exists(ref)) {
+            result.put("qualityCollaboration",changed[0]?invalidatedCollaboration(run):followupState);
+            if(!changed[0]) {
+                var review=followups.review(ref);var equipment=followups.equipment(ref);
+                if(review!=null) {
+                    var analyses=new ArrayList<Map<String,Object>>();for(Task t:run.tasks.values())if(t.analysis!=null&&t!=run.tasks.get("QUALITY"))analyses.add(t.analysis);
+                    analyses.add((Map<String,Object>)review.get("analysis"));result.put("analyses",analyses);
+                    result.put("qualityInitialAnalysis",run.tasks.get("QUALITY").analysis);
+                }
+                if(equipment!=null) {
+                    var extra=(List<Map<String,Object>>)equipment.get("evidence");facts.put("quality_equipment_assist",extra.get(0).get("data"));
+                    var queryRefs=new ArrayList<Object>((List<?>)result.get("queryRefs"));extra.forEach(e->queryRefs.add(e.get("queryRef")));result.put("queryRefs",queryRefs);
+                    var resultRefs=new ArrayList<Object>((List<?>)result.get("resultRefs"));resultRefs.add(equipment.get("resultRef"));if(review!=null)resultRefs.add(review.get("resultRef"));result.put("resultRefs",resultRefs);
+                }
+            }
+        }
         result.put("approvedSopEvidence",changed[0]?List.of():run.tasks.values().stream().filter(t->t.sop!=null).map(t->t.sop).toList());
         result.put("experienceEvidence",changed[0]?List.of():run.tasks.entrySet().stream().filter(e->e.getValue().experience!=null)
             .map(e->{var item=new LinkedHashMap<>(e.getValue().experience);item.put("agentId",e.getKey());return item;}).toList());
@@ -883,6 +1020,7 @@ public final class NaturalLanguageRuntime {
                 var shown=run.selection==null?BusinessSelection.displayed(facts):BusinessSelection.displayed(
                     Map.of(run.selection.domain().toLowerCase(Locale.ROOT),facts.get(run.selection.domain().toLowerCase(Locale.ROOT))));
                 run.displayedBusiness=shown==null?null:shown.stored();
+                run.querySelections=GeneralBusinessQuery.selections(facts);
             }
             Map<String,Object> retainedScope=new LinkedHashMap<>(scope(run));
             retainedScope.remove("scopeRef");retainedScope.remove("expiresAt");
@@ -894,28 +1032,47 @@ public final class NaturalLanguageRuntime {
             }
             if(Set.of("EVIDENCE_READY","INSUFFICIENT_EVIDENCE").contains(verdict)&&!facts.isEmpty())
                 run.completedRead=ReadReplay.capture(run.query,run.sourcePlanInput,run.previous,run.referenceDay,scope(run));
-            contextStore.save(run.ref,run.owner,object("userQuery",run.userQuery,"plan",run.plan,"scope",retainedScope,"businessSelection",run.displayedBusiness,"displayedInspections",run.displayedInspections,"displayedOrders",run.displayedOrders,"displayedWorkOrders",run.displayedWorkOrders,"readReplay",run.completedRead,
+            contextStore.save(run.ref,run.owner,object("userQuery",run.userQuery,"plan",run.plan,"scope",retainedScope,"querySelections",run.querySelections,"businessSelection",run.displayedBusiness,"displayedInspections",run.displayedInspections,"displayedOrders",run.displayedOrders,"displayedWorkOrders",run.displayedWorkOrders,"readReplay",run.completedRead,
                 "completedGeneral","EVIDENCE_READY".equals(verdict)&&intents(run).equals(List.of("GENERAL")),
                 "authorizationStamp",run.policy.fingerprint(),"awaitingOrderInput",run.awaitingOrderInput&&verdict.equals("CLARIFY")));
         }return result;
     }
     public synchronized Map<String,Object> observe(String ref) {
         Run run=lookup(ref);authorize(run);
+        recheckUploads(run);
         List<Map<String,Object>> tasks=new ArrayList<>();
         for(var entry:run.tasks.entrySet()) {
             Task task=entry.getValue();var item=object("agentId",entry.getKey(),"taskId",task.started.get("taskId"),"status",task.receipt!=null?"COMPLETED":run.cancelled?"CANCELLED":task.failed?"FAILED":"RUNNING","startedAt",task.started.get("startedAt"),"evidence",run.workflowInvalidated?List.of():task.started.get("evidence"),"steps",run.workflowInvalidated?List.of():List.copyOf(task.steps.values()));
             if(task.receipt!=null){item.put("summary",run.workflowInvalidated?"":task.receipt.get("modelCommentary"));item.put("completedAt",task.receipt.get("completedAt"));}tasks.add(item);
         }
         var observation=object("runRef",ref,"status",run.cancelled?"CANCELLED":run.result!=null?"COMPLETED":"RUNNING","tasks",tasks,"result",run.last);
+        if(followups.exists(ref)){
+            if(!run.workflowInvalidated)tasks.addAll(followups.tasks(ref));
+            observation.put("qualityCollaboration",run.workflowInvalidated?invalidatedCollaboration(run):followups.observe(ref));
+        }
         observation.put("workflow",object("plan",run.workflowPlan,"events",List.copyOf(run.workflowEvents),
             "invalidated",run.workflowInvalidated,"truncated",run.workflowTruncated));
         return observation;
+    }
+    private boolean uploadsCurrent(Run run){
+        return run.tasks.values().stream().allMatch(t->t.knowledge==null||research.validateUploads(t.knowledge,run.policy));
+    }
+    private void recheckUploads(Run run){
+        if(run.result==null||"DATA_CHANGED".equals(run.result.get("verdict"))||uploadsCurrent(run))return;
+        run.result=new LinkedHashMap<>(run.result);run.result.put("verdict","DATA_CHANGED");
+        run.result.put("reply","引用文档已删除、重处理或暂时无法核验，请重新提问。");
+        for(String field:List.of("knowledgeEvidence","approvedSopEvidence","experienceEvidence","analyses","expertExplanations","knowledgeExplanations","queryRefs","resultRefs"))run.result.put(field,List.of());
+        run.result.remove("qualityInitialAnalysis");
+        if(followups.exists(run.ref))run.result.put("qualityCollaboration",invalidatedCollaboration(run));
+        run.result.put("facts",Map.of());run.last=run.result;run.workflowInvalidated=true;
+        run.workflowPlan=null;run.workflowEvents.clear();run.workflowTruncated=false;
     }
     public synchronized Map<String,Object> cancel(String ref) {
         Run run=lookup(ref);authorize(run);
         if(run.result!=null)return object("runRef",ref,"status","COMPLETED");
         if(!run.cancelled) {
             run.cancelled=true;
+            followups.stop(ref,"CANCELLED");
             workflowEvent(run,null,"CANCELLED","CANCELLED","执行已取消","已终止本次工作流");
         }
         return object("runRef",ref,"status","CANCELLED");
@@ -950,6 +1107,8 @@ public final class NaturalLanguageRuntime {
         return workIds.isEmpty()?List.of():data.overview.selectedRows("PRODUCTION",workIds,null,null,Map.of(),null,null,null);
     }
     private Map<String,Object> overview(Data data,Run run,String domain) {
+        if(run.querySpec!=null)return object("queryRef",UUID.randomUUID().toString(),"kind","OVERVIEW_"+domain,"scopeRef",run.scopeRef,"status","PARTIAL","sourceMode",SOURCE,
+            "data",GeneralBusinessQuery.read(data,run.querySpec,run.queryBindings,domain,run.referenceDay),"missing",List.of());
         if(run.policy.adminRole()&&run.order!=null&&DOMAIN_EVIDENCE.containsKey(domain))throw new IllegalStateException("Exact-order domains require registered detailed evidence");
         if(domain.equals("QUALITY")&&!run.comparison.isEmpty())
             return object("queryRef",UUID.randomUUID().toString(),"kind","OVERVIEW_QUALITY","scopeRef",run.scopeRef,"status","PARTIAL",
@@ -1050,11 +1209,26 @@ public final class NaturalLanguageRuntime {
                 var ids=rows.subList(offset,Math.min(offset+100,rows.size())).stream().map(row->Long.parseLong(String.valueOf(row.get("record_id")))).toList();
                 lines.addAll(data.overview.riskLines(ids,data.policy.customer()));shipments.addAll(data.overview.riskDeliveries(ids,data.policy.customer()));
             }
-            facts.put("crossOrderRisk",CrossOrderRiskAnalysis.summarize(rows,lines,shipments,today));
+            var riskRows=CrossOrderRiskAnalysis.summarize(rows,lines,shipments,today);
+            facts.put("crossOrderRisk",riskRows);
+            if(run.deliveryCondition!=null) {
+                var matching=run.deliveryCondition.apply(riskRows);
+                var ids=new LinkedHashSet<String>();matching.forEach(row->ids.add(String.valueOf(row.get("order_id"))));
+                var selected=ids.stream().flatMap(orderId->rows.stream().filter(row->orderId.equals(String.valueOf(row.get("record_id"))))).toList();
+                var unknown=new LinkedHashMap<String,Map<String,Object>>();
+                riskRows.stream().filter(row->"UNKNOWN".equals(row.get("risk_status"))).forEach(row->unknown.putIfAbsent(String.valueOf(row.get("order_id")),row));
+                boolean complete=queried.total()==queried.rows().size();
+                overview.put("rows",selected);overview.put("returnedRecords",selected.size());overview.put("totalRecords",complete?selected.size():null);
+                overview.put("truncated",!complete);overview.put("countBasis","DISTINCT_ORDERS_WITH_MATCHING_RECORDED_OVERDUE_LINES");
+                overview.put("deliveryCondition",object("kind","OVERDUE","referenceDate",today.toString(),"minimumDays",run.deliveryCondition.minimumDays(),"maximumDays",run.deliveryCondition.maximumDays()==Integer.MAX_VALUE?null:run.deliveryCondition.maximumDays()));
+                facts.put("crossOrderRisk",matching);facts.put("unknownDeliveryOrders",List.copyOf(unknown.values()));
+                facts.put("traceConclusion","截至"+today+"（上海时区），"+(complete?"当前授权及筛选范围内":"本次已读取范围内")+"查到 "+selected.size()+" 张符合条件的逾期订单。口径：订单行交付日期已过，且记录剩余交付量大于0；已取消、已作废或已交齐的行不计入。"+
+                    (unknown.isEmpty()?"":"有 "+unknown.size()+" 张订单含无法确定交期或剩余量的记录，列为待核实；同一订单的其他行仍可能已确认逾期，两个列表不能直接相加。"));
+            }
             facts.put("riskBasis","RECORDED_SHIPMENTS_PER_ORDER_LINE; NO_SHARED_STOCK_ALLOCATION; NO_CAPACITY_PROMISE");
             var limits=new ArrayList<String>();
-            if(!ResourceRiskQueries.allowed(data.policy,"RESOURCE_MATERIAL"))limits.add("当前授权不包含共享物料分析所需的订单、生产、库存及流水范围，未读取全局资源或他人竞争信息。");
-            if(!ResourceRiskQueries.allowed(data.policy,"RESOURCE_CAPACITY"))limits.add("当前授权不包含跨订单排程和派工分析范围，未判断产能冲突。");
+            if(run.deliveryCondition==null&&!ResourceRiskQueries.allowed(data.policy,"RESOURCE_MATERIAL"))limits.add("当前授权不包含共享物料分析所需的订单、生产、库存及流水范围，未读取全局资源或他人竞争信息。");
+            if(run.deliveryCondition==null&&!ResourceRiskQueries.allowed(data.policy,"RESOURCE_CAPACITY"))limits.add("当前授权不包含跨订单排程和派工分析范围，未判断产能冲突。");
             facts.put("resourceLimitations",limits);
         }
         if(domain.equals("MAINTENANCE")&&Pattern.compile("停机.*(?:汇总|统计|时长|多久)|总停机|累计停机|维修.*(?:时长|区间|重叠|合并)").matcher(run.query).find())
@@ -1136,7 +1310,8 @@ public final class NaturalLanguageRuntime {
         if(intents(run).contains("KNOWLEDGE")||intents(run).contains("GRAPH_KNOWLEDGE")){
             boolean sop=run.tasks.values().stream().anyMatch(t->t.sop!=null&&"MATCHES".equals(t.sop.get("status")));
             boolean publicHit=run.tasks.values().stream().anyMatch(t->t.knowledge!=null&&"MATCHES".equals(t.knowledge.get("status")));
-            parts.add(sop?"已检索到当前账号可引用的有效企业 SOP，来源与版本见引用。":publicHit?"已取得公开资料，可作专业参考；当前未取得相应企业 SOP。":"当前未取得可引用的企业 SOP 或公开知识。");
+            boolean uploads=run.tasks.values().stream().anyMatch(t->t.knowledge!=null&&UploadKnowledgeClient.rows(t.knowledge.get("hits")).stream().anyMatch(h->"PRIVATE_UPLOAD".equals(h.get("authority_type"))));
+            parts.add(uploads?"已检索到可引用的上传文档，文件名与位置见来源；上传资料不等同于已批准的企业 SOP。":UploadKnowledgeClient.requested(run.query)?"本次未取得可引用的上传文档证据，请确认文档已完成入库。":sop?"已检索到当前账号可引用的有效企业 SOP，来源与版本见引用。":publicHit?"已取得公开资料，可作专业参考；当前未取得相应企业 SOP。":"当前未取得可引用的企业 SOP 或公开知识。");
         }
         for(var task:run.tasks.values())if(task.experience!=null)parts.add(experienceSummary(task.experience));
         return String.join("\n",parts);
@@ -1244,7 +1419,7 @@ public final class NaturalLanguageRuntime {
         if(run.replay!=null)tools.add(Map.of("toolName","RECAP","description","使用上轮已确认的相同对象、筛选及日期范围，重新读取当前可见数据，以用户要求的方式解读。","readOrWrite","READ"));
         return object("runRef",run.ref,"queryMode","NATURAL","userQuery",run.userQuery,"workflowProfile","AUTO","sourceMode",SOURCE,"requiredAgents",run.required,
             "dependencies",dependencies(run),"currentDate",LocalDate.ofInstant(clock.instant(),ZONE).toString(),"timeZone","Asia/Shanghai","dateTimezone","Asia/Shanghai",
-            "previousContext",run.userPrevious,"scope",scope(run),"plan",run.plan,"capabilities",run.policy.publicCapabilities(),"availableTools",tools,
+            "previousContext",run.userPrevious,"scope",scope(run),"plan",run.plan,"capabilities",run.policy.publicCapabilities(),"availableTools",tools,"availableQueryFields",BusinessQueryCatalog.catalog(run.policy),
             "availableEvidenceTools",run.policy.adminRole()?EvidenceToolRegistry.catalog():List.of(),"taskReceipts",run.tasks.values().stream().filter(t->t.receipt!=null).map(t->t.receipt).toList());
     }
     private static Map<String,List<String>> dependencies(Run run) {
@@ -1276,6 +1451,12 @@ public final class NaturalLanguageRuntime {
         }
         return findings;
     }
+    private void retrievalEvent(Run run,Task task,Map<String,Object> receipt) {
+        String status=String.valueOf(receipt.get("status"));
+        var event=workflowEvent(run,task,"RETRIEVAL_STAGE","SKIPPED".equals(status)?"COMPLETED":status,
+            "知识检索阶段",Boolean.TRUE.equals(receipt.get("receiptOnly"))?"同步检索完成回执":"实际执行边界");
+        if(event!=null)event.put("retrieval",receipt);
+    }
     private void step(Run run,Task task,String id,String label,String status,String detail) {
         task.steps.put(id,object("id",id,"label",label,"status",status,"detail",detail,"at",clock.instant().toString()));task.started.put("steps",List.copyOf(task.steps.values()));
         var event=workflowEvent(run,task,"RUNNING".equals(status)?"STEP_STARTED":"STEP_COMPLETED",status,label,detail);
@@ -1295,7 +1476,7 @@ public final class NaturalLanguageRuntime {
         run.workflowEvents.add(event);
         return event;
     }
-    private Map<String,Object> scope(Run run) {boolean confirmed=run.plan!=null&&"QUERY".equals(run.plan.get("action"));return object("qualityOrders",run.qualityOrders,"qualityWorkOrders",run.qualityWorkOrders,"comparisonPeriods",confirmed?run.comparison.stream().map(p->Map.of("startInclusive",p.fromTimestamp(),"endExclusive",p.toTimestamp())).toList():List.of(),"inspectionNo",confirmed?run.inspectionNo:null,"workOrderPk",confirmed?run.workOrder:null,"workOrderNo",confirmed?run.workOrderNo:null,"orderPk",confirmed?run.order:null,"orderNo",confirmed?run.orderNo:null,"scopeRef",run.scopeRef,"confirmed",confirmed,"selectors",confirmed?run.selectors:Map.of(),"criteria",confirmed?run.criteria:Map.of(),"expiresAt",run.expires.toString(),"keyword",confirmed?run.plan.get("keyword"):null,"period",confirmed?run.plan.get("period"):"CURRENT","startInclusive",confirmed&&run.dateRange!=null?run.dateRange.fromTimestamp():null,"endExclusive",confirmed&&run.dateRange!=null?run.dateRange.toTimestamp():null);}
+    private Map<String,Object> scope(Run run) {boolean confirmed=run.plan!=null&&"QUERY".equals(run.plan.get("action"));var value=object("qualityOrders",run.qualityOrders,"qualityWorkOrders",run.qualityWorkOrders,"comparisonPeriods",confirmed?run.comparison.stream().map(p->Map.of("startInclusive",p.fromTimestamp(),"endExclusive",p.toTimestamp())).toList():List.of(),"inspectionNo",confirmed?run.inspectionNo:null,"workOrderPk",confirmed?run.workOrder:null,"workOrderNo",confirmed?run.workOrderNo:null,"orderPk",confirmed?run.order:null,"orderNo",confirmed?run.orderNo:null,"scopeRef",run.scopeRef,"confirmed",confirmed,"selectors",confirmed?run.selectors:Map.of(),"criteria",confirmed?run.criteria:Map.of(),"expiresAt",run.expires.toString(),"keyword",confirmed?run.plan.get("keyword"):null,"period",confirmed?run.plan.get("period"):"CURRENT","startInclusive",confirmed&&run.dateRange!=null?run.dateRange.fromTimestamp():null,"endExclusive",confirmed&&run.dateRange!=null?run.dateRange.toTimestamp():null);if(confirmed&&run.querySpec!=null){value.put("querySpec",run.querySpec.json());value.put("queryBindings",run.queryBindings);value.put("queryReplaceable",!run.querySpec.mode().equals("REFINE")||run.previous!=null&&run.previous.get("scope") instanceof Map<?,?> prior&&Boolean.TRUE.equals(prior.get("queryReplaceable")));}return value;}
     private Run lookup(String ref) {Run run=runs.get(ref);if(run==null||!run.expires.isAfter(clock.instant()))throw error(404,"RUN_UNAVAILABLE");return run;}
     private Run require(String ref) {Run run=lookup(ref);if(run.cancelled)throw error(410,"RUN_UNAVAILABLE");authorize(run);return run;}
     private void authorize(Run run) {access.apply(run.owner,d->{if(!d.policy.fingerprint().equals(run.policy.fingerprint()))throw error(403,"PERMISSION_CHANGED");return Map.of();});}
@@ -1316,6 +1497,8 @@ public final class NaturalLanguageRuntime {
         final String ref,userQuery;String query;final long owner;final Instant expires;
         final Map<String,Object> userPrevious;Map<String,Object> previous;ReadReplay replay,completedRead;LocalDate referenceDay;JsonNode sourcePlanInput;
         AssistantReadPolicy policy;BusinessDateRange dateRange;List<BusinessDateRange> comparison=List.of();Map<String,String> selectors=Map.of(),criteria=Map.of();
+        OrderDeliveryCondition deliveryCondition;
+        BusinessQuerySpec querySpec;Map<String,List<Long>> queryBindings=Map.of();Map<String,Object> querySelections=Map.of();
         List<Long> displayedWorkOrders=List.of(),qualityWorkOrders=List.of(),displayedOrders=List.of(),qualityOrders=List.of();
         Map<String,Object> displayedBusiness; BusinessSelection selection; boolean selectedDispatch,selectedMaterial;
         List<Long> displayedInspections,inspectionSelection; InspectionSelection.Operation inspectionOperation;

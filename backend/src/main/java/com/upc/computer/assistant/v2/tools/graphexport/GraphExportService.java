@@ -46,6 +46,17 @@ public class GraphExportService {
             String target = state.node("WorkOrder", "work_order", work, "status", "planned_quantity", "completed_quantity");
             state.edge("Plan:" + id(work, "plan_id"), target, "HAS_WORK_ORDER", "work_order", id(work, "id"));
         }
+        var dispatchOrders=new HashMap<String,String>();
+        for(var dispatch:state.bounded(mapper.dispatches(orderId),"dispatch_task")){
+            String source="WorkOrder:"+id(dispatch,"work_order_id");if(!state.nodes.containsKey(source)){state.complete=false;state.missing(state.root,"HAS_DISPATCH","PARENT_OUTSIDE_EXPORTED_PROJECTION");continue;}
+            String target=state.node("Dispatch","dispatch_task",dispatch,"status","step_id","assigned_quantity","completed_quantity");dispatchOrders.put(id(dispatch,"id"),id(dispatch,"work_order_id"));state.edge(source,target,"HAS_DISPATCH","dispatch_task",id(dispatch,"id"));
+        }
+        var reportOrders=new HashMap<String,String>();
+        for(var report:state.bounded(mapper.reports(orderId),"work_report")){
+            String source="WorkOrder:"+id(report,"work_order_id");if(!state.nodes.containsKey(source)){state.complete=false;state.missing(state.root,"HAS_REPORT","PARENT_OUTSIDE_EXPORTED_PROJECTION");continue;}
+            String target=state.node("Report","work_report",report,"status","completed_quantity","qualified_quantity","unqualified_quantity");reportOrders.put(id(report,"id"),id(report,"work_order_id"));state.edge(source,target,"HAS_REPORT","work_report",id(report,"id"));
+            if(report.get("dispatch_id")!=null){String dispatch=id(report,"dispatch_id");if(Objects.equals(dispatchOrders.get(dispatch),id(report,"work_order_id")))state.edge("Dispatch:"+dispatch,target,"RECORDED_AS","work_report",id(report,"id"));else{state.complete=false;state.missing(source,"RECORDED_AS","PARENT_OUTSIDE_EXPORTED_PROJECTION");}}
+        }
         for (var inspection : state.bounded(mapper.inspections(orderId), "quality_inspection")) {
             String source = "WorkOrder:" + id(inspection, "work_order_id");
             if (!state.nodes.containsKey(source)) {
@@ -53,9 +64,19 @@ public class GraphExportService {
                 state.missing(state.root, "HAS_INSPECTION", "PARENT_OUTSIDE_EXPORTED_PROJECTION");
                 continue;
             }
-            String target = state.node("Inspection", "quality_inspection", inspection, "status", "sample_quantity", "qualified_quantity", "unqualified_quantity");
+            String target = state.node("Inspection", "quality_inspection", inspection, "status", "sample_quantity", "qualified_quantity", "unqualified_quantity","revision");
             state.edge(source, target, "HAS_INSPECTION", "quality_inspection", id(inspection, "id"));
+            if(inspection.get("work_report_id")!=null){String report=id(inspection,"work_report_id");if(Objects.equals(reportOrders.get(report),id(inspection,"work_order_id")))state.edge("Report:"+report,target,"REPORT_INSPECTED","quality_inspection",id(inspection,"id"));else{state.complete=false;state.missing(source,"REPORT_INSPECTED","PARENT_OUTSIDE_EXPORTED_PROJECTION");}}
         }
+        var attributedReceipts=new HashSet<String>();
+        for(var receipt:state.bounded(mapper.receipts(orderId),"inventory_transaction")){
+            String source="WorkOrder:"+id(receipt,"work_order_id");if(!state.nodes.containsKey(source)){state.complete=false;state.missing(state.root,"HAS_RECEIPT","PARENT_OUTSIDE_EXPORTED_PROJECTION");continue;}
+            String target=state.node("Receipt","inventory_transaction",receipt,"status","quantity");state.edge(source,target,"HAS_RECEIPT","inventory_transaction",id(receipt,"id"));
+        }
+        for(var link:state.bounded(mapper.receiptLineage(orderId),"inbound_source_links")){
+            if(state.edge("Inspection:"+id(link,"inspection_id"),"Receipt:"+id(link,"id"),"INSPECTED_INBOUND","inventory_transaction",id(link,"id")))attributedReceipts.add(id(link,"id"));
+        }
+        for(var node:state.nodes.values())if(node.kind().equals("Receipt")&&!attributedReceipts.contains(node.source_id()))state.missing(node.id(),"INSPECTED_INBOUND","NO_EXPLICIT_INSPECTION_RECEIPT_LINK");
         for (var unresolved : state.bounded(mapper.unresolvedPlans(orderId), "unresolved_work_order_links")) {
             String source = "Plan:" + id(unresolved, "id");
             if (state.nodes.containsKey(source)) state.missing(source, "HAS_WORK_ORDER", "UNBOUND_OR_CONFLICTING_WORK_ORDER");

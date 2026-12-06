@@ -1,153 +1,150 @@
+import { forceSimulation, forceManyBody, forceLink, forceCollide, forceX, forceY } from 'd3-force'
+import { detectCommunities, edgeWeight, isProvenanceEdge, realGraphEdges } from './graphCommunities.js'
+
 const goldenAngle = Math.PI * (3 - Math.sqrt(5))
-
-// Give each connected component its own rectangle, proportional to its node count.
-function pack(groups, x, y, width, height, place) {
-  if (groups.length === 1) {
-    place(groups[0], x, y, width, height)
-    return
-  }
-  const total = groups.reduce((sum, group) => sum + group.length, 0)
-  let split = 1, weight = groups[0].length
-  while (split < groups.length - 1 && weight + groups[split].length / 2 < total / 2) {
-    weight += groups[split++].length
-  }
-  const fraction = weight / total
-  if (width > height) {
-    pack(groups.slice(0, split), x, y, width * fraction, height, place)
-    pack(groups.slice(split), x + width * fraction, y, width * (1 - fraction), height, place)
-  } else {
-    pack(groups.slice(0, split), x, y, width, height * fraction, place)
-    pack(groups.slice(split), x, y + height * fraction, width, height * (1 - fraction), place)
-  }
-}
-
-// A bounded Fruchterman–Reingold pass starts at deterministic positions. It runs
-// on page changes, so selecting a node does not restart an animated simulation.
-function relax(ids, adjacent, width, height) {
-  const count = ids.length
-  const index = new Map(ids.map((id, i) => [id, i]))
-  const points = ids.map((_, i) => {
-    const radius = Math.sqrt(i / count) * 0.48
-    return { x: width * radius * Math.cos(i * goldenAngle), y: height * radius * Math.sin(i * goldenAngle) }
-  })
-  const edges = []
-  ids.forEach((id, i) => {
-    for (const neighbor of adjacent.get(id)) {
-      const j = index.get(neighbor)
-      if (j > i) edges.push([i, j])
-    }
-  })
-  const ideal = Math.sqrt(width * height / count)
-  const passes = count > 100 ? 28 : 72
-  for (let step = 0; step < passes; step++) {
-    const dx = new Float64Array(count), dy = new Float64Array(count)
-    for (let i = 0; i < count; i++) {
-      for (let j = i + 1; j < count; j++) {
-        const x = points[i].x - points[j].x, y = points[i].y - points[j].y
-        const force = ideal * ideal / Math.max(0.01, x * x + y * y)
-        dx[i] += x * force
-        dx[j] -= x * force
-        dy[i] += y * force
-        dy[j] -= y * force
-      }
-    }
-    for (const [i, j] of edges) {
-      const x = points[i].x - points[j].x, y = points[i].y - points[j].y
-      const force = Math.hypot(x, y) / ideal
-      dx[i] -= x * force
-      dx[j] += x * force
-      dy[i] -= y * force
-      dy[j] += y * force
-    }
-    const temperature = ideal * 0.55 * (1 - step / passes)
-    points.forEach((point, i) => {
-      const scale = Math.min(1, temperature / Math.max(0.01, Math.hypot(dx[i], dy[i])))
-      point.x += dx[i] * scale
-      point.y += dy[i] * scale
-    })
-  }
-  return points
-}
-
-// Reserve room for the icon and its caption. Neighbours remain close to the
-// spring layout, while nodes near a component boundary can use spare space.
-function separateCaptions(positions, width, height) {
-  const points = [...positions.values()]
-  const area = width * height / points.length
-  const spacingX = Math.min(132, Math.sqrt(area * 1.65))
-  const spacingY = Math.min(66, Math.sqrt(area / 1.65))
-  for (let pass = 0; pass < 42; pass++) {
-    let worst = 0
-    for (let i = 0; i < points.length; i++) {
-      const a = points[i]
-      for (let j = i + 1; j < points.length; j++) {
-        const b = points[j]
-        const x = a[0] - b[0], y = a[1] - b[1]
-        const overlapX = spacingX - Math.abs(x), overlapY = spacingY - Math.abs(y)
-        if (overlapX <= 0 || overlapY <= 0) continue
-        const axis = overlapX / spacingX < overlapY / spacingY ? 0 : 1
-        const overlap = axis === 0 ? overlapX : overlapY
-        const limit = axis === 0 ? width : height
-        const move = (a[axis] < b[axis] ? -1 : 1) * overlap * 0.51
-        a[axis] = Math.max(0, Math.min(limit, a[axis] + move))
-        b[axis] = Math.max(0, Math.min(limit, b[axis] - move))
-        worst = Math.max(worst, overlap)
-      }
-    }
-    if (worst < 0.5) break
-  }
-}
-
-export function spatialLayout(nodes, edges, width, height) {
-  const positions = new Map()
-  if (!nodes.length) return positions
-  const adjacent = new Map(nodes.map(node => [node.id, new Set()]))
-  for (const { from, to } of edges) {
-    if (from !== to && adjacent.has(from) && adjacent.has(to)) {
-      adjacent.get(from).add(to)
-      adjacent.get(to).add(from)
-    }
-  }
-  const groups = [], seen = new Set()
-  for (const { id } of nodes) {
-    if (seen.has(id)) continue
-    const group = [id]
-    seen.add(id)
-    for (let i = 0; i < group.length; i++) {
-      for (const next of adjacent.get(group[i])) {
-        if (!seen.has(next)) {
-          seen.add(next)
-          group.push(next)
-        }
-      }
-    }
-    groups.push(group.sort((a, b) => adjacent.get(b).size - adjacent.get(a).size))
-  }
-  groups.sort((a, b) => b.length - a.length)
-  pack(groups, 0, 0, Math.max(1, width), Math.max(1, height), (ids, x, y, w, h) => {
-    if (ids.length === 1) {
-      positions.set(ids[0], [x + w / 2, y + h / 2])
-      return
-    }
-    const padX = Math.min(w * 0.20, 45), padY = Math.min(h * 0.20, 36)
-    // Large uploads keep every node, but avoid quadratic force calculation.
-    const local = ids.length > 600 ? ids.map((_, i) => ({
-      x:Math.sqrt(i / ids.length) * Math.cos(i * goldenAngle),
-      y:Math.sqrt(i / ids.length) * Math.sin(i * goldenAngle),
-    })) : relax(ids, adjacent, w, h)
-    const xs = local.map(p => p.x), ys = local.map(p => p.y)
-    const minX = Math.min(...xs), minY = Math.min(...ys)
-    const extentX = Math.max(1, Math.max(...xs) - minX), extentY = Math.max(1, Math.max(...ys) - minY)
-    local.forEach((p, i) => positions.set(ids[i], [
-      x + padX + (p.x - minX) / extentX * (w - 2 * padX),
-      y + padY + (p.y - minY) / extentY * (h - 2 * padY),
-    ]))
-  })
-  if (nodes.length <= 600) separateCaptions(positions, width, height)
-  return positions
-}
-
-const baseSizes = { document: 40, entity: 32, concept: 31, relation: 27, vector: 26, chunk: 23, tag: 22 }
+const spacing = 58
+const baseSizes = { document: 40, entity: 32, concept: 31, relation: 27, vector: 26, chunk: 23, tag: 22, community: 46 }
 export function nodeDiameter(type, degree, selected = false) {
-  return (baseSizes[type] || 28) + Math.min(12, Math.sqrt(degree) * 2.2) + (selected ? 7 : 0)
+  return (baseSizes[type] || 28) + Math.min(12, Math.sqrt(Math.max(0, degree || 0)) * 2.2) + (selected ? 7 : 0)
+}
+
+function previousPositions(previous) {
+  if (previous instanceof Map) return new Map([...previous].map(([id, p]) => [id, Array.isArray(p) ? { id, x: p[0], y: p[1] } : p]).filter(([,p])=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))
+  return new Map((Array.isArray(previous) ? previous : previous?.positions || []).filter(p => Number.isFinite(p.x) && Number.isFinite(p.y)).map(p => [p.id, p]))
+}
+
+// A hard, size-aware pass complements D3's soft collision force. Existing
+// anchors remain exact; newly introduced records move around them.
+function clearCollisions(points, anchored = new Set(), gap = spacing, positiveOnly = false) {
+  const cell = Math.max(gap, ...points.map(point => (point.radius || 0) * 2 + 12))
+  const buckets = new Map(), key = (x,y) => `${x},${y}`
+  const free = point => {
+    if (positiveOnly && (point.x < 50 || point.y < 50)) return false
+    const bx=Math.floor(point.x/cell), by=Math.floor(point.y/cell)
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(const other of buckets.get(key(bx+dx,by+dy)) || []) {
+      if(Math.hypot(point.x-other.x,point.y-other.y)<Math.max(gap,(point.radius||0)+(other.radius||0)+12)) return false
+    }
+    return true
+  }
+  for(const point of [...points].sort((a,b)=>Number(anchored.has(b.id))-Number(anchored.has(a.id)))) {
+    const x=point.x,y=point.y
+    if(!anchored.has(point.id))for(let attempt=1;!free(point);attempt++) {
+      const radius=Math.sqrt(attempt)*Math.max(gap,point.radius||0)*0.65
+      point.x=x+Math.cos(attempt*goldenAngle)*radius
+      point.y=y+Math.sin(attempt*goldenAngle)*radius
+    }
+    const bucket=key(Math.floor(point.x/cell),Math.floor(point.y/cell))
+    if(!buckets.has(bucket))buckets.set(bucket,[])
+    buckets.get(bucket).push(point)
+  }
+}
+
+export function computeGraphLayout(nodes, edges, options = {}) {
+  const width=Math.max(1,Number(options.width)||1000),height=Math.max(1,Number(options.height)||700)
+  const gap=Math.max(spacing,Number(options.nodeSpacing)||spacing)
+  const ordered=[...new Map(nodes.map(node=>[node.id,node])).values()].sort((a,b)=>String(a.id).localeCompare(String(b.id)))
+  const analysis=detectCommunities(ordered,edges),membership={...analysis.membership,...options.membership}
+  for(const group of options.communities||[])for(const id of group.members||[])membership[id]=group.id
+  for(const node of ordered)if(node.communityId!=null)membership[node.id]=node.communityId
+  if(!ordered.length)return {positions:[],...analysis,width,height}
+  const links=realGraphEdges(ordered,edges).sort((a,b)=>JSON.stringify([a.from,a.to,a.label,edgeWeight(a)]).localeCompare(JSON.stringify([b.from,b.to,b.label,edgeWeight(b)])))
+  const adjacency=new Map(ordered.map(node=>[node.id,[]])),byNode=new Map(ordered.map(node=>[node.id,node]))
+  for(const edge of links){adjacency.get(edge.from).push(edge.to);adjacency.get(edge.to).push(edge.from)}
+  const groups=new Map()
+  for(const node of ordered){
+    const id=membership[node.id]??`independent:${node.id}`
+    if(!groups.has(id))groups.set(id,{id,members:[],links:[]})
+    groups.get(id).members.push(node.id)
+  }
+  for(const edge of links)if(membership[edge.from]===membership[edge.to])groups.get(membership[edge.from])?.links.push(edge)
+  // Stage 1: each actual semantic community settles independently. Concentric
+  // importance seeds keep cores central; local springs preserve real topology.
+  const blocks=[...groups.values()].sort((a,b)=>String(a.id).localeCompare(String(b.id))).map(group=>{
+    const ranked=[...group.members].sort((a,b)=>(options.importance?.[b]?.score||0)-(options.importance?.[a]?.score||0)||adjacency.get(b).length-adjacency.get(a).length||String(a).localeCompare(String(b)))
+    const local=ranked.map((id,i)=>{
+      const node=byNode.get(id),rendered=Number(node.symbolSize || node.diameter || options.nodeSizes?.[id])
+      return {id,radius:(Number.isFinite(rendered)&&rendered>0?rendered:nodeDiameter(node.type,analysis.degrees[id]))/2,
+        x:Math.cos(i*goldenAngle)*Math.sqrt(i)*gap,y:Math.sin(i*goldenAngle)*Math.sqrt(i)*gap}
+    })
+    if(local.length>1){
+      const springs=group.links.map(edge=>({source:edge.from,target:edge.to,weight:edgeWeight(edge),evidence:isProvenanceEdge(edge)}))
+      forceSimulation(local).stop().force('charge',forceManyBody().strength(-150).theta(0.95))
+        .force('links',forceLink(springs).id(point=>point.id).distance(edge=>edge.evidence?96:78).strength(edge=>Math.min(0.32,edge.weight*0.12)))
+        .force('collision',forceCollide(point=>Math.max(gap/2,point.radius+6)).iterations(3))
+        .force('x',forceX(0).strength(0.035)).force('y',forceY(0).strength(0.035))
+        .velocityDecay(0.45).alphaDecay(0.04).tick(local.length>1500?105:140)
+    }
+    clearCollisions(local,new Set(),gap)
+    const cx=local.reduce((sum,p)=>sum+p.x,0)/local.length,cy=local.reduce((sum,p)=>sum+p.y,0)/local.length
+    for(const point of local){point.x-=cx;point.y-=cy}
+    return {...group,points:local,radius:Math.max(...local.map(point=>Math.hypot(point.x,point.y)+point.radius))+18}
+  })
+  // Stage 2: communities are variable-radius bodies. Real cross-community
+  // relations supply springs; unrelated groups only participate in geometry.
+  // This replaces component shelves, so disconnected records cannot form rows.
+  const aspect=Math.max(0.65,Math.min(2,width/height)),averageRadius=Math.sqrt(blocks.reduce((sum,b)=>sum+b.radius*b.radius,0)/blocks.length)
+  blocks.forEach((block,i)=>{block.x=Math.cos(i*goldenAngle)*Math.sqrt(i)*averageRadius*2*Math.sqrt(aspect);block.y=Math.sin(i*goldenAngle)*Math.sqrt(i)*averageRadius*2/Math.sqrt(aspect)})
+  const cross=new Map()
+  for(const edge of links){
+    const from=membership[edge.from],to=membership[edge.to]
+    if(from===to||!groups.has(from)||!groups.has(to))continue
+    const pair=[from,to].sort(),key=JSON.stringify(pair)
+    if(!cross.has(key))cross.set(key,{source:pair[0],target:pair[1],weight:0})
+    cross.get(key).weight+=edgeWeight(edge)
+  }
+  if(blocks.length>1)forceSimulation(blocks).stop()
+    .force('charge',forceManyBody().strength(block=>-block.radius*18).theta(0.9))
+    .force('links',forceLink([...cross.values()]).id(block=>block.id).distance(link=>link.source.radius+link.target.radius+42).strength(link=>Math.min(0.16,0.035*Math.log1p(link.weight))))
+    .force('collision',forceCollide(block=>block.radius+16).iterations(4))
+    .force('x',forceX(0).strength(0.055/aspect)).force('y',forceY(0).strength(0.055*aspect))
+    .velocityDecay(0.5).alphaDecay(0.035).tick(180)
+  clearCollisions(blocks,new Set(),24)
+  const positions=blocks.flatMap(block=>block.points.map(point=>({...point,x:point.x+block.x,y:point.y+block.y})))
+  const minX=Math.min(...positions.map(p=>p.x)),minY=Math.min(...positions.map(p=>p.y))
+  const extentX=Math.max(...positions.map(p=>p.x))-minX,extentY=Math.max(...positions.map(p=>p.y))-minY
+  const dx=Math.max(50,(width-extentX)/2)-minX,dy=Math.max(50,(height-extentY)/2)-minY
+  for(const point of positions){point.x+=dx;point.y+=dy}
+  const previous=previousPositions(options.previous),anchored=new Set()
+  for(const point of positions)if(previous.has(point.id)){Object.assign(point,previous.get(point.id));anchored.add(point.id)}
+  if(anchored.size){
+    for(const point of positions)if(!anchored.has(point.id)){
+      const neighbors=adjacency.get(point.id).filter(id=>previous.has(id)).map(id=>previous.get(id))
+      const nearby=neighbors.length?neighbors:positions.filter(p=>anchored.has(p.id)&&membership[p.id]===membership[point.id])
+      if(nearby.length){point.x=nearby.reduce((sum,p)=>sum+p.x,0)/nearby.length;point.y=nearby.reduce((sum,p)=>sum+p.y,0)/nearby.length}
+    }
+    clearCollisions(positions,anchored,gap,options.positiveOnly===true)
+  }
+  positions.sort((a,b)=>String(a.id).localeCompare(String(b.id)))
+  const byId=new Map(positions.map(point=>[point.id,point]))
+  const labels=new Map([...(analysis.communities||[]),...(options.communities||[])].map(group=>[group.id,group.label]))
+  const communities=blocks.map(group=>{
+    const x=group.members.reduce((sum,id)=>sum+byId.get(id).x,0)/group.members.length,y=group.members.reduce((sum,id)=>sum+byId.get(id).y,0)/group.members.length
+    return {id:group.id,members:group.members,label:labels.get(group.id)||String(group.id),x,y,radius:group.radius}
+  })
+  return {...analysis,membership,communities,positions:positions.map(({id,x,y})=>({id,x,y})),
+    width:Math.max(width,...positions.map(p=>p.x+50)),height:Math.max(height,...positions.map(p=>p.y+50))}
+}
+
+// Legacy callers receive the same Map interface, now in natural world units.
+export function spatialLayout(nodes, edges, width, height) {
+  return new Map(computeGraphLayout(nodes, edges, { width, height }).positions.map(p => [p.id, [p.x, p.y]]))
+}
+
+// This projection is display geometry only. Aggregate links may exert springs,
+// but their temporary partition is never returned as semantic graph metadata.
+export function computeDisplayLayout(nodes, edges, options = {}) {
+  const displayEdges = edges.filter(edge=>!edge.synthetic||edge.aggregationOnly).map(edge => ({ from:edge.from, to:edge.to, label:edge.label,
+    weight:edge.aggregationOnly ? Math.min(3, Math.log2(1 + (edge.count || 1))) : edge.weight }))
+  const { positions } = computeGraphLayout(nodes, displayEdges, { ...options, nodeSpacing:82, positiveOnly:true })
+  const viewportWidth = Math.max(1, Number(options.width) || 1000), viewportHeight = Math.max(1, Number(options.height) || 700)
+  if (!positions.length) return {positions,width:viewportWidth,height:viewportHeight}
+  const previous = previousPositions(options.previous)
+  if (!positions.some(point => previous.has(point.id))) {
+    const minX = Math.min(...positions.map(p=>p.x)), minY = Math.min(...positions.map(p=>p.y))
+    const extentX = Math.max(...positions.map(p=>p.x)) - minX, extentY = Math.max(...positions.map(p=>p.y)) - minY
+    const dx = Math.max(50, (viewportWidth - extentX) / 2) - minX
+    const dy = Math.max(50, (viewportHeight - extentY) / 2) - minY
+    for (const point of positions) { point.x += dx; point.y += dy }
+  }
+  return { positions, width:Math.max(viewportWidth,...positions.map(p=>p.x+50)),height:Math.max(viewportHeight,...positions.map(p=>p.y+50)) }
 }

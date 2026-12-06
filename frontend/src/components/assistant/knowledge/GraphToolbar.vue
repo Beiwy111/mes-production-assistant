@@ -1,9 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ChevronDown, ChevronRight, LayoutDashboard, Minus, PanelLeft, Plus, RotateCcw, Search, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, FoldVertical, LayoutDashboard, Minus, PanelLeft, Plus, RotateCcw, Search, X } from 'lucide-vue-next'
 
-const props = defineProps({ nodes: Array, layout: String, zoom: Number, sidebarOpen: Boolean })
-const emit = defineEmits(['layout', 'focus', 'zoom', 'reset', 'sidebar'])
+const props = defineProps({ nodes: Array, layout: String, zoom: Number, sidebarOpen: Boolean, dimension: { type:String, default:'2d' }, visualMode:{type:String,default:'graph3d'} })
+const emit = defineEmits(['layout', 'focus', 'searchHits', 'zoom', 'reset', 'sidebar', 'dimension', 'collapse', 'visualMode'])
 const query = ref('')
 const locatedId = ref('')
 const searchInput = ref(null)
@@ -21,6 +21,7 @@ const matches = computed(() => {
   return [...exact, ...titles, ...content]
 })
 const matchIndex = computed(() => matches.value.findIndex(node => node.id === locatedId.value))
+watch(matches, nodes => emit('searchHits', nodes.map(node => node.id)))
 let timer
 function locateNext() {
   clearTimeout(timer)
@@ -55,7 +56,18 @@ onBeforeUnmount(() => clearTimeout(timer))
       <button v-else-if="query" type="button" class="search-action" aria-label="清除搜索" title="清除搜索" @click="clearQuery"><X/></button>
     </form>
     <div class="toolbar-actions">
-      <div class="layout-select">
+      <div class="dimension-select" role="group" aria-label="图谱维度">
+        <button type="button" aria-label="切换为二维图谱" :aria-pressed="dimension==='2d'" @click="emit('dimension','2d')">2D</button>
+        <button type="button" aria-label="切换为三维图谱" :aria-pressed="dimension==='3d'" @click="emit('dimension','3d')">3D</button>
+      </div>
+      <div v-if="dimension==='3d'" class="layout-select">
+        <LayoutDashboard aria-hidden="true"/>
+        <select :value="visualMode" aria-label="知识空间模式" @change="emit('visualMode',$event.target.value)">
+          <option value="graph3d">三维图谱</option><option value="galaxy">语义星图</option>
+          <option value="landscape">知识地形</option><option value="retrieval">检索路径</option>
+        </select><ChevronDown aria-hidden="true"/>
+      </div>
+      <div v-else class="layout-select">
         <LayoutDashboard aria-hidden="true"/>
         <select :value="layout" aria-label="图谱布局" @change="emit('layout', $event.target.value)">
           <option value="spatial">关系聚类</option><option value="force">力导向布局</option>
@@ -68,11 +80,13 @@ onBeforeUnmount(() => clearTimeout(timer))
         <button type="button" aria-label="放大图" title="放大" :disabled="zoom >= 5" @click="emit('zoom', 1.25)"><Plus/></button>
       </div>
       <button type="button" title="重置布局与视图" aria-label="重置图谱布局与视图" @click="emit('reset')"><RotateCcw/></button>
+      <button type="button" title="折叠所有社区" aria-label="折叠所有社区" @click="emit('collapse')"><FoldVertical/></button>
     </div>
   </div>
 </template>
 
 <style scoped>
+.dimension-select{display:flex;gap:2px;padding:2px;border:1px solid var(--ks-border,#d8e0ea);border-radius:5px}.dimension-select button{width:31px;height:28px;border:0;font-size:12px;font-weight:600}.dimension-select button[aria-pressed=true]{background:var(--ks-active,#e5eeff);color:var(--ks-deep,#163b85)}
 .kg-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--ks-border, #d8e0ea); background: var(--ks-surface, white); color: var(--ks-text, #1f2937); }
 button, input, select { font: inherit; }
 button, select { cursor: pointer; }

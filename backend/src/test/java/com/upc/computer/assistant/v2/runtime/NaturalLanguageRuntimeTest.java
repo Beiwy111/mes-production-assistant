@@ -725,6 +725,76 @@ class NaturalLanguageRuntimeTest {
         assertFalse(started.at("/evidence/0/data/overview/truncated").asBoolean());
     }
     final ObjectMapper json=new ObjectMapper();
+    @Test void overdueQueriesDoNotIgnoreNegativeConditionsOrExpandToResourceAnalysis() throws Exception {
+        for(String query:List.of("查询排除逾期的订单","查询不要逾期的订单","查询排除已过交期的订单","查询不要超过交期的订单",
+                "查询逾期或待审核订单","查询未超期订单的交付风险","查询逾期超过7天或逾期小于3天的订单","分析逾期订单的共享物料风险","查询本月逾期订单")) {
+            var result=json.valueToTree(runtime.plan(create(query),plan("ORDER",null,null,null,"CURRENT")));
+            assertEquals("CLARIFY",result.at("/plan/action").asText(),query);
+        }
+        for(String query:List.of("查询逾期7天以上的订单","查询逾期3到7天的订单","查询已审核的逾期订单"))
+            assertEquals("QUERY",json.valueToTree(runtime.plan(create(query),plan("ORDER",null,null,null,"CURRENT"))).at("/plan/action").asText(),query);
+        verify(overview,never()).resourcePlans(any());
+    }
+    @Test void overdueFollowupKeepsOnlyPreviouslyDisplayedOrderIds() throws Exception {
+        var first=List.of(Map.<String,Object>of("record_id","1","order_no","SO1","status","PENDING","required_delivery_date","2026-11-01"));
+        when(overview.count("ORDER",null,null,null,null)).thenReturn(1L);
+        when(overview.rows("ORDER",null,null,null,null)).thenReturn(first);
+        String original=create("查询待审核订单");runtime.plan(original,plan("ORDER",null,null,null,"CURRENT"));
+        runtime.begin(original,"ORDER");runtime.complete(original,"ORDER",node("{\"summary\":\"ok\"}"));runtime.finalizeRun(original);
+        when(overview.selectedRows(eq("ORDER"),eq(List.of(1L)),isNull(),isNull(),anyMap(),any(),any(),any())).thenReturn(first);
+        when(overview.riskLines(List.of(1L),null)).thenReturn(List.of(Map.of("order_id","1","order_item_id","10","material_id","8","quantity","10","unit","台","material_unit","台","item_status","ACTIVE")));
+        clearInvocations(overview);
+        for(String intent:List.of("ORDER","ROWS_FILTER")) {
+            String next=follow("其中哪些订单逾期",original);
+            assertEquals("QUERY",json.valueToTree(runtime.plan(next,plan(intent,null,null,null,"CURRENT"))).at("/plan/action").asText());
+            var data=json.valueToTree(runtime.begin(next,"ORDER")).at("/evidence/0/data/overview");
+            assertEquals(1,data.path("rows").size());assertEquals("SO1",data.at("/rows/0/order_no").asText());
+        }
+        verify(overview,never()).rows(eq("ORDER"),any(),any(),any(),any());
+    }
+    @Test void overdueReferenceTodayDoesNotExcludeOlderOrdersButExplicitOrderDateDoes() throws Exception {
+        String current=create("今天有哪些逾期订单");
+        var currentPlan=json.valueToTree(runtime.plan(current,plan("ORDER",null,null,"逾期","TODAY")));
+        assertEquals("QUERY",currentPlan.at("/plan/action").asText());
+        assertEquals("CURRENT",currentPlan.at("/plan/period").asText());
+        assertTrue(currentPlan.at("/plan/keyword").isNull());
+        String placed=create("查询今天下单的逾期订单");
+        var placedPlan=json.valueToTree(runtime.plan(placed,plan("ORDER",null,null,null,"TODAY")));
+        assertEquals("QUERY",placedPlan.at("/plan/action").asText());
+        assertEquals("TODAY",placedPlan.at("/plan/period").asText());
+    }
+    @Test void overdueOrdersUseRecordedFulfillmentInsteadOfRejectingTheCondition() throws Exception {
+        for(String query:List.of("查询逾期订单","哪些订单超过交期还没交完","查超期订单","查询逾期超过7天的订单")) {
+            String ref=create(query);
+            var planned=json.valueToTree(runtime.plan(ref,plan("ORDER",null,null,null,"CURRENT")));
+            assertEquals("QUERY",planned.at("/plan/action").asText(),query);
+            assertEquals(List.of("ORDER"),json.convertValue(planned.get("requiredAgents"),List.class),query);
+        }
+    }
+    @Test void overdueListFiltersCountsAndRowsUsingLineDatesAndRemainingShipments() throws Exception {
+        var orders=List.of(
+            Map.<String,Object>of("record_id","1","order_no","SO1","status","APPROVED","required_delivery_date","2026-11-01"),
+            Map.<String,Object>of("record_id","2","order_no","SO2","status","APPROVED","required_delivery_date","2026-11-01"),
+            Map.<String,Object>of("record_id","3","order_no","SO3","status","APPROVED","required_delivery_date","2026-11-12"),
+            Map.<String,Object>of("record_id","4","order_no","SO4","status","APPROVED"));
+        when(overview.count("ORDER",null,null,null,null)).thenReturn(4L);
+        when(overview.rows("ORDER",null,null,null,null)).thenReturn(orders);
+        var lines=new ArrayList<Map<String,Object>>();
+        for(int i=1;i<=4;i++)lines.add(Map.of("order_id",String.valueOf(i),"order_item_id",String.valueOf(i*10),"material_id","8","quantity","10","unit","台","material_unit","台","item_status","ACTIVE"));
+        when(overview.riskLines(List.of(1L,2L,3L,4L),null)).thenReturn(lines);
+        when(overview.riskDeliveries(List.of(1L,2L,3L,4L),null)).thenReturn(List.of(
+            Map.of("order_id","1","delivery_id","11","material_id","8","delivery_quantity","4","delivery_status","SHIPPED"),
+            Map.of("order_id","2","delivery_id","22","material_id","8","delivery_quantity","10","delivery_status","SHIPPED")));
+        String ref=create("查询逾期订单");runtime.plan(ref,plan("ORDER",null,null,null,"CURRENT"));
+        var evidence=json.valueToTree(runtime.begin(ref,"ORDER")).at("/evidence/0/data");
+        assertEquals(1,evidence.at("/overview/totalRecords").asInt());
+        assertEquals("SO1",evidence.at("/overview/rows/0/order_no").asText());
+        assertEquals(1,evidence.path("crossOrderRisk").size());
+        assertEquals("6",evidence.at("/crossOrderRisk/0/remainingDeliveryQty").asText());
+        assertEquals(8,evidence.at("/crossOrderRisk/0/overdue_days").asInt());
+        assertEquals(1,evidence.path("unknownDeliveryOrders").size());
+        verify(overview,never()).resourcePlans(any());
+    }
     final Clock clock=Clock.fixed(Instant.parse("2026-11-08T18:30:00Z"),ZoneOffset.UTC);
     final NaturalBusinessReadMapper overview=mock(NaturalBusinessReadMapper.class);
     final AiDeliveryReadMapper delivery=mock(AiDeliveryReadMapper.class);
@@ -822,6 +892,32 @@ class NaturalLanguageRuntimeTest {
         assertEquals("KNOWLEDGE",result.at("/intents/0").asText());
         assertEquals(1,result.at("/analyses/0/findings").size());
         assertEquals(1,result.path("knowledgeEvidence").size());
+        verifyNoInteractions(overview,delivery,business);
+    }
+    @Test void uploadKnowledgeUsesServerPolicyAndRevokesFinalizedAnswer() throws Exception {
+        var current=new java.util.concurrent.atomic.AtomicBoolean(true);
+        var called=new java.util.concurrent.atomic.AtomicInteger();
+        var knowledgeRuntime=new NaturalLanguageRuntime(clock,(owner,op)->op.apply(new NaturalLanguageRuntime.Data(overview,service)),
+            new NaturalLanguageRuntime.Research(){
+                public Map<String,Object> retrieve(String role,List<Map<String,Object>> rows){throw new AssertionError("Unexpected business lookup");}
+                public Map<String,Object> retrieveAuthorized(String query,boolean graph,AssistantReadPolicy policy){
+                    assertTrue(policy.adminRole());assertTrue(graph);called.incrementAndGet();
+                    return Map.of("status","MATCHES","hits",List.of(UploadKnowledgeClientTest.hit()),"graph_paths",List.of());
+                }
+                public boolean validateUploads(Map<String,Object> bundle,AssistantReadPolicy policy){return current.get();}
+            });
+        String ref=(String)knowledgeRuntime.create(json.valueToTree(Map.of("query","我上传的资料中 Pump 和 Valve 的关系是什么","ownerUserId","42"))).get("runRef");
+        var planned=knowledgeRuntime.plan(ref,plan("GENERAL",null,null,null,"CURRENT"));
+        assertEquals(List.of("QUALITY"),planned.get("requiredAgents"));
+        knowledgeRuntime.begin(ref,"QUALITY");knowledgeRuntime.research(ref,"QUALITY");
+        knowledgeRuntime.complete(ref,"QUALITY",json.valueToTree(Map.of("summary","{\"summary\":\"上传资料\",\"findings\":[],\"hypotheses\":[],\"actions\":[],\"missing\":[]}")));
+        assertEquals("EVIDENCE_READY",knowledgeRuntime.finalizeRun(ref).get("verdict"));assertEquals(1,called.get());
+        current.set(false);
+        JsonNode observation=json.valueToTree(knowledgeRuntime.observe(ref));
+        assertEquals("DATA_CHANGED",observation.at("/result/verdict").asText());
+        assertTrue(observation.at("/workflow/invalidated").asBoolean());
+        assertTrue(observation.at("/result/knowledgeEvidence").isEmpty());
+        assertEquals("DATA_CHANGED",knowledgeRuntime.finalizeRun(ref).get("verdict"));
         verifyNoInteractions(overview,delivery,business);
     }
     @Test void exactOrderFiltersAndPureKnowledgeOrderScopesAreNeverSilentlyIgnored()throws Exception {
@@ -1019,6 +1115,12 @@ class NaturalLanguageRuntimeTest {
         assertEquals(1,Collections.frequency(ids,"SOP_LOOKUP"));
         assertEquals(1,Collections.frequency(ids,"KNOWLEDGE_RETRIEVAL"));
         assertTrue(ids.indexOf("SOP_LOOKUP")<ids.indexOf("KNOWLEDGE_RETRIEVAL"));
+        var retrieval=new ArrayList<JsonNode>();
+        json.valueToTree(r.observe(ref)).at("/workflow/events").forEach(event->{if(event.path("kind").asText().equals("RETRIEVAL_STAGE"))retrieval.add(event.path("retrieval"));});
+        assertEquals("KNOWLEDGE_RETRIEVAL",retrieval.get(0).path("stage").asText());
+        assertEquals("RUNNING",retrieval.get(0).path("status").asText());
+        assertEquals("ANSWER",retrieval.get(retrieval.size()-1).path("stage").asText());
+        assertEquals("COMPLETED",retrieval.get(retrieval.size()-1).path("status").asText());
     }
     @Test void slowResearchDoesNotBlockObservationAndCancellation()throws Exception {
         var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
@@ -1043,7 +1145,7 @@ class NaturalLanguageRuntimeTest {
         r.plan(ref,plan("QUALITY",null,null,null,"CURRENT"));r.begin(ref,"QUALITY");r.research(ref,"QUALITY");
         JsonNode events=json.valueToTree(r.observe(ref)).at("/workflow/events");
         var failed=new ArrayList<JsonNode>();
-        events.forEach(event->{if("FAILED".equals(event.path("status").asText()))failed.add(event);});
+        events.forEach(event->{if("FAILED".equals(event.path("status").asText())&&!"RETRIEVAL_STAGE".equals(event.path("kind").asText()))failed.add(event);});
         assertEquals(1,failed.size());
         assertEquals("STEP_COMPLETED",failed.get(0).path("kind").asText());
         assertTrue(failed.get(0).path("label").asText().contains("GraphRAG"));

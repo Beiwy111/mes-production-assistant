@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 parser=argparse.ArgumentParser();parser.add_argument('--label',required=True);parser.add_argument('--cases',default='inventory,multi,delivery');args=parser.parse_args()
-out=Path('docs/ui-verification/parallel-agents');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/parallel-agents');out.mkdir(parents=True,exist_ok=True)
 queries={'inventory':'帮我查询当前库存。','multi':'查询当前库存、当前生产工单和设备台账，三个都需要。','delivery':'帮我分析订单ID100能否按时交付。','quality':'查询订单ID100的质量检验记录和售后追溯情况。'}
 queries['full']='查询当前全部订单、物料库存、生产工单、质检记录、设备台账和售后案件，六个领域都需要，不限定某张订单。'
 queries['qualitytrend']='查询当前全部质检记录，按日分析质量趋势'

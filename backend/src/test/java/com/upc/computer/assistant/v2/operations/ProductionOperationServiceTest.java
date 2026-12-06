@@ -1,6 +1,6 @@
 package com.upc.computer.assistant.v2.operations;
 
-import com.upc.computer.ai.action.*;
+import com.upc.computer.assistant.v2.action.*;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.entity.*;
@@ -14,6 +14,46 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ProductionOperationServiceTest {
+    private void stockOrder(int demand,int available) {
+        var order=new CustomerOrder();order.setOrderNo("CO123");order.setAuditStatus("PLAN_PENDING");
+        order.setRequiredDeliveryDate(LocalDate.of(2027,3,30));
+        when(orders.customerOrderList()).thenReturn(new ArrayList<>(List.of(order)));
+        when(scheduling.previewOrderContext("CO123")).thenReturn(Map.of("orderQuantity",demand,"productModel","测试显示器",
+            "inventory",Map.of("finishedGoodsStock",available,"finishedGoodsOnHand",available+5,"finishedGoodsReserved",5,"needToProduce",Math.max(0,demand-available))));
+    }
+    @Test void stockCoverageMustShowQuantitiesAndKeepFulfillmentChoiceOpen() {
+        stockOrder(25,60);
+        var result=preview("ADMIN","为 CO123 制定生产计划",null,Map.of("fulfillment","STOCK_FIRST"));
+        assertThat(result.status()).isEqualTo("NEEDS_INPUT");
+        assertThat(result.message()).contains("25","60");
+        assertThat(result.options().get("fulfillment")).extracting(r->r.get("value")).contains("STOCK_ONLY","MIXED","NEW_PRODUCTION");
+        assertThat((Map<String,Object>)result.planning().get("inventoryChoice")).containsEntry("available",60).containsEntry("onHand",65);
+        verifyNoInteractions(plans);verify(scheduling,never()).compareSchemes(any(),any(),any(),anyInt());
+    }
+    @Test void choosingAllStockReportsOnlyAnIntentionWithoutCreatingProductionOrShipment() {
+        stockOrder(25,60);
+        var result=preview("ADMIN","全部用库存","saveProductionPlan",Map.of("orderId","CO123"));
+        assertThat(result.status()).isEqualTo("COMPLETED");assertThat(result.message()).contains("25","35","未发货");
+        assertThat(result.confirmation()).isNull();verifyNoInteractions(plans);
+    }
+    @Test void mixedChoiceRequestsProductionQuantityThenSchedulesOnlyThatQuantity() {
+        stockOrder(25,60);
+        var choice=preview("ADMIN","", "saveProductionPlan",Map.of("orderId","CO123","fulfillment","MIXED"));
+        assertThat(choice.missingFields()).extracting(AgentRequiredField::name).containsExactly("plannedQty");
+        when(scheduling.compareSchemes(eq("CO123"),any(),any(),eq(15))).thenReturn(Map.of("plannedQty",15,"schemes",List.of(
+            Map.of("key","DELIVERY","label","交期优先","finishDate","2027-03-20","schedules",List.of(Map.of("stepName","装配","plannedQuantity",15))))));
+        var result=preview("ADMIN","用库存10台，新生产15台","saveProductionPlan",choice.fields());
+        assertThat(result.fields()).containsEntry("plannedQty","15");
+        assertThat((Map<String,Object>)result.planning().get("inventoryChoice")).containsEntry("stockQty",10).containsEntry("productionQty",15);
+        verify(scheduling).compareSchemes(eq("CO123"),any(),any(),eq(15));verifyNoInteractions(plans);
+    }
+    @Test void mixedPlanCannotExceedStockOrOrderAndMustRecheckLiveAvailability() {
+        stockOrder(25,5);
+        assertThatThrownBy(()->preview("ADMIN","","saveProductionPlan",Map.of("orderId","CO123","fulfillment","MIXED","plannedQty","10"))).hasMessageContaining("库存");
+        assertThatThrownBy(()->preview("ADMIN","","saveProductionPlan",Map.of("orderId","CO123","fulfillment","MIXED","plannedQty","26"))).hasMessageContaining("订单");
+        assertThatThrownBy(()->preview("ADMIN","","saveProductionPlan",Map.of("orderId","CO123","fulfillment","MIXED","plannedQty","20","stockQty","10"))).hasMessageContaining("数量");
+        verifyNoInteractions(plans);
+    }
     private final AgentActionPlanService plans = mock(AgentActionPlanService.class);
     private final CustomerOrderMapper orders = mock(CustomerOrderMapper.class);
     private final DispatchTaskMapper dispatches = mock(DispatchTaskMapper.class);

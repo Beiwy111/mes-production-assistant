@@ -50,6 +50,30 @@ def test_graph_adds_verified_evidence_which_vector_search_did_not_return(tmp_pat
     assert result['mode_used'] == 'graph_assisted'
     assert {h['chunk_id'] for h in result['hits']} == {'v1', 'g1'}
     assert result['graph_paths'][0]['evidence_refs'] == ['a'*32+':P01:g1']
+    assert result['graph_paths'][0]['evidence_chunk_ids'] == ['g1']
+    receipts = {stage['stage']: stage for stage in result['retrieval_stages']}
+    assert all(stage['receipt_only'] for stage in receipts.values())
+    assert receipts['GRAPH_EXPANSION']['claim_ids'] == ['CL1']
+    assert receipts['ENTITY_MATCH']['entity_ids'] == ['DEF_MURA']
+    assert set(receipts['EVIDENCE_SELECTION']['evidence_refs']) == {hit['evidence_ref'] for hit in result['hits']}
+
+
+def test_graph_dedup_keeps_real_vector_component_without_scoring_graph_only_hits(tmp_path):
+    vector, graph, search = setup(tmp_path)
+    measured = {**vector.hits['v1'], 'score': .8123, 'score_kind': 'cosine', 'retrieval_rank': 1}
+    vector.query = lambda *args: {'release_id': vector.release, 'hits': [measured], 'limitations': []}
+    # Both the overlapping vector hit and a graph-only evidence chunk support claims.
+    graph.rows.append({**graph.rows[0], 'claim_id': 'CL2', 'evidence_chunk_ids': ['v1']})
+    result = search.query('Mura', 5)
+    hits = {hit['chunk_id']: hit for hit in result['hits']}
+    assert hits['v1']['score'] == .8123 and hits['v1']['score_kind'] == 'cosine'
+    assert 'score' not in hits['g1'] and 'score_kind' not in hits['g1']
+    assert [hit['retrieval_rank'] for hit in result['hits']] == [1, 2]
+    # Reverse the graph support order so the overlapping graph record wins dedup.
+    graph.rows.reverse()
+    result = search.query('Mura', 5)
+    assert result['hits'][0]['retrieval_source'] == 'graph'
+    assert result['hits'][0]['chunk_id'] == 'v1' and result['hits'][0]['score'] == .8123
 
 
 def test_unavailable_or_mismatched_graph_falls_back_without_fabricating_paths(tmp_path):
@@ -60,6 +84,10 @@ def test_unavailable_or_mismatched_graph_falls_back_without_fabricating_paths(tm
     result = search.query('Mura', 5)
     assert result['mode_used'] == 'vector' and not result['graph_paths']
     assert 'secret-password' not in json.dumps(result)
+    receipts = {stage['stage']: stage for stage in result['retrieval_stages']}
+    assert receipts['GRAPH_EXPANSION']['status'] == 'FAILED'
+    assert receipts['GRAPH_EXPANSION']['claim_ids'] == []
+    assert receipts['ENTITY_MATCH']['entity_ids'] == []
     vector.release = 'c'*32
     assert search.query('Mura', 5)['graph_status'] == 'UNAVAILABLE_OR_STALE'
 
@@ -70,7 +98,9 @@ def test_withdrawal_and_release_switch_during_graph_call_cannot_restore_evidence
         vector.revoked = {'P01'}
         return graph.rows
     graph.claims = revoke
-    assert search.query('Mura', 5)['hits'] == []
+    revoked = search.query('Mura', 5)
+    assert revoked['hits'] == []
+    assert all(not receipt.get('evidence_refs') and not receipt.get('claim_ids') for receipt in revoked['retrieval_stages'])
     vector.revoked.clear()
     def switch(*args, **kwargs):
         vector.release = 'd'*32

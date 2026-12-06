@@ -10,7 +10,7 @@ export const nodeTypes = {
 }
 
 function publicFileType(hit) {
-  const extension = hit.url?.split(/[?#]/)[0].match(/\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|jpe?g|png)$/i)?.[1]
+  const extension = (hit.url || hit.title)?.split(/[?#]/)[0].match(/\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|jpe?g|png)$/i)?.[1]
   return extension?.toUpperCase() || (hit.url ? '网页 / 链接' : '未知格式')
 }
 
@@ -33,7 +33,7 @@ export function knowledgeGraph(bundles) {
       const metadata = { '资料编号': hit.document_id, '文档版本': hit.document_version, '发布版本': hit.release_id, '许可': hit.license }
       const doc = add('doc:' + hit.document_id + ':' + hit.document_version,
         { label: hit.title, kind: '资料', type: 'document', detail: hit.title, metadata, url: hit.url }, [hit])
-      const location = hit.location_type === 'document' ? '' : '第 ' + hit.page_start + ' 页 · '
+      const location = hit.location_type === 'document' ? (hit.location ? hit.location + ' · ' : '') : '第 ' + hit.page_start + ' 页 · '
       const chunk = add('chunk:' + hit.evidence_ref, { label: location + excerptLabel(hit.text), kind: '索引片段',
         type: 'chunk', detail: hit.text, url: hit.url, metadata: { ...metadata, 'Chunk ID': hit.chunk_id,
           ...(Number.isFinite(hit.score) ? { '检索得分': hit.score } : {}) } }, [hit])
@@ -45,13 +45,24 @@ export function knowledgeGraph(bundles) {
       if (!path.claim_id || !path.subject_id || !path.object_id) continue
       const evidence = path.evidence_refs.map(ref => refs.get(ref))
       const metadata = { '图谱版本': path.graph_release_id }
-      const entity = (id, name) => add('entity:' + path.graph_release_id + ':' + id, {
-        label: name || id, kind: '图谱实体', type: 'entity', detail: name || id, metadata: { ...metadata, '实体编号': id } }, evidence)
-      const claim = add('claim:' + path.graph_release_id + ':' + path.claim_id, { label: relations[path.relation], kind: '研究关系',
-        type: 'relation', detail: [path.statement, path.quote].filter(Boolean).join('\n\n'), provenance:'公开来源已核验',
-        metadata: { ...metadata, '关系编号': path.claim_id, '审核状态': '来源引文已核验' } }, evidence)
-      link(entity(path.subject_id, path.subject_name), claim, '主语')
-      link(claim, entity(path.object_id, path.object_name), '宾语')
+      const entity = (id, name, role) => {
+        const confirmed = path[role + '_alignment_status'] === 'EXACT_NORMALIZED' &&
+          path[role + '_alignment_scope'] === 'public:display_reference' && /^ce_[a-f0-9]{32}$/.test(path[role + '_canonical_id'] || '') &&
+          path[role + '_canonical_id']
+        const key = 'entity:' + path.graph_release_id + ':' + (confirmed || id)
+        const nodeId = add(key, { label: name || id, kind: '图谱实体', type: 'entity', detail: name || id,
+          canonicalId: confirmed || undefined, alignmentStatus: path[role + '_alignment_status'],
+          metadata: { ...metadata, '实体编号': id, ...(confirmed ? { '统一实体编号': confirmed } : {}) } }, evidence)
+        const node = nodes.get(nodeId)
+        node.sourceEntityIds = [...new Set([...(node.sourceEntityIds || []), id, ...(path[role + '_source_entity_ids'] || [])])]
+        return nodeId
+      }
+      const upload = path.authority_type === 'PRIVATE_UPLOAD'
+      const claim = add('claim:' + path.graph_release_id + ':' + path.claim_id, { label: relations[path.relation] || path.relation, kind: upload ? '文档抽取关系' : '研究关系',
+        type: 'relation', detail: [path.statement, path.quote].filter(Boolean).join('\n\n'), provenance:upload ? '上传原文支持，关系未经审批' : '公开来源已核验',
+        metadata: { ...metadata, '关系编号': path.claim_id, '审核状态': upload ? '自动抽取，未经审批' : '来源引文已核验' } }, evidence)
+      link(entity(path.subject_id, path.subject_name, 'subject'), claim, '主语')
+      link(claim, entity(path.object_id, path.object_name, 'object'), '宾语')
       for (const ref of path.evidence_refs) link('chunk:' + ref, claim, '支持')
     }
   }
@@ -70,9 +81,9 @@ export function filterGraph(graph, { mode = 'hybrid', type = '', file = '', hidd
   return { nodes, edges: graph.edges.filter(e => ids.has(e.from) && ids.has(e.to) && !hidden.includes(e.label)) }
 }
 
-// Uploaded evidence stays scoped to its job, even when two files have the same chunk/entity IDs.
+// Source evidence stays job-scoped. Only backend-confirmed identities share a node.
 export function uploadedKnowledgeGraph({ hits = [], entities = [], relations: links = [] } = {}) {
-  const nodes = new Map(), edges = new Map(), chunks = new Map()
+  const nodes = new Map(), edges = new Map(), chunks = new Map(), entityNodes = new Map()
   const idOf = (...parts) => JSON.stringify(parts)
   function add(id, type, label, detail, metadata, evidence) {
     if (!nodes.has(id)) nodes.set(id, { id, type, label, detail, metadata, evidence: new Map() })
@@ -109,13 +120,22 @@ export function uploadedKnowledgeGraph({ hits = [], entities = [], relations: li
     if (!entity?.id || !Array.isArray(entity.chunkIds)) continue
     const evidence = entity.chunkIds.map(id => chunks.get(idOf('chunk', entity.jobId, id))).filter(Boolean)
     if (!evidence.length) continue
-    const id = add(idOf('entity', entity.jobId, entity.id), 'entity', entity.name || entity.id, entity.name || entity.id,
-      { '实体编号': entity.id }, evidence)
+    const confirmed = entity.alignmentStatus === 'EXACT_NORMALIZED' && entity.alignmentScope === 'admin_uploads' &&
+      entity.entityKind && /^ce_[a-f0-9]{32}$/.test(entity.canonicalId || '') && entity.canonicalId
+    const id = add(confirmed ? idOf('entity', 'admin_uploads', entity.entityKind, entity.canonicalId) : idOf('entity', entity.jobId, entity.id),
+      'entity', entity.canonicalName || entity.name || entity.id, entity.name || entity.id,
+      { '实体编号': entity.id, ...(confirmed ? { '统一实体编号': entity.canonicalId, '对齐方式': '同类型名称 / 已声明别名' } : {}) }, evidence)
+    entityNodes.set(idOf(entity.jobId, entity.id), id)
+    const node = nodes.get(id)
+    node.canonicalId = confirmed ? entity.canonicalId : undefined
+    node.alignmentStatus = entity.alignmentStatus
+    node.sourceEntityIds = [...new Set([...(node.sourceEntityIds || []), entity.id, ...(entity.sourceEntityIds || [])])]
+    node.sourceJobs = [...new Set([...(node.sourceJobs || []), entity.jobId])]
     for (const hit of evidence) link(hit.evidence_ref, id, '提及')
   }
   for (const relation of links) {
     const hit = chunks.get(idOf('chunk', relation.jobId, relation.chunkId))
-    const subject = idOf('entity', relation.jobId, relation.source), object = idOf('entity', relation.jobId, relation.target)
+    const subject = entityNodes.get(idOf(relation.jobId, relation.source)), object = entityNodes.get(idOf(relation.jobId, relation.target))
     if (!hit || !nodes.has(subject) || !nodes.has(object) || !relation.type || !relation.quote || !hit.text.includes(relation.quote)) continue
     const relationName = relation.type === 'CO_OCCURS' ? '共现' : relation.type
     const method = { 'rule-candidate':'规则抽取', 'co-occurrence':'同句共现' }[relation.extractionMethod]

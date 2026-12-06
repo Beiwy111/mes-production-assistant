@@ -54,7 +54,7 @@ final class EverydayChat {
             制定生产计划与派工是两个阶段：计划先核对成品库存、BOM物料、交期和工序产能，不能调用 orderStaffing 或 confirmSmartDispatch 来代替计划。
             若没有已保存计划，先 preview saveProductionPlan。只有用户随后明确要求派工，才为真实保存的 PP 计划准备人员安排。
             多订单计划使用 saveProductionPlan 的 orderIds 字段（CO 编号 JSON 数组字符串），按共享库存和交期整体核算，不能逐单独立占用同一份库存。支持一个或多个明确选择的订单；未选择时先列出候选。
-            fulfillment 为 STOCK_FIRST（默认优先现有成品，只生产缺口）或 NEW_PRODUCTION（用户明确全量新生产）。多订单不使用单一 plannedQty，按各单真实数量核算。
+            fulfillment 为 STOCK_FIRST（优先现有成品，只生产缺口）、STOCK_ONLY（用户明确全部用库存，不代表已发运）、NEW_PRODUCTION（用户明确全量新生产）或 MIXED（单订单部分库存、部分新生产）。MIXED 的 plannedQty 只表示新生产台数，stockQty 只表示使用库存台数；只传用户明确的数量，由后端核算其余部分。库存覆盖订单时必须展示订单需求、在库/预留/账面可用数量并调用 preview 提供履约选择，不要直接结束对话。多订单不使用单一 plannedQty，按各单真实数量核算。
             用户仅询问新生产需要哪些人员设备而不要求保存方案时，可用 orderStaffing（orderId,plannedQty）只读初排，不需要 PP 编号。
             preview 的生产数量使用用户明确数量；“全部新生产”按订单真实订购数量，不扣减成品库存。库存充足不阻止用户选择新生产。
             新生产的截止日期默认订单 deliveryDate；不能自行把工具建议的缓冲日期当作用户要求。

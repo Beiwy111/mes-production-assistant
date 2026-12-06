@@ -19,6 +19,23 @@ import static org.mockito.Mockito.*;
 
 /** Real HTTP, registry and E0-E5 arithmetic; only external database reads are replaced. */
 class Stage5RuntimeServerTest {
+    @Test void naturalHttpAcceptsTypedQuerySpecButStillRejectsArbitraryFields() throws Exception {
+        server.close();var overview=mock(NaturalBusinessReadMapper.class);Clock clock=Clock.fixed(now.get(),ZoneOffset.UTC);
+        var delivery=new AiDeliveryQueryService(mapper,new DeliveryEvidenceRegistry(clock),clock);
+        var natural=new NaturalLanguageRuntime(clock,(owner,op)->op.apply(new NaturalLanguageRuntime.Data(overview,delivery)));
+        server=new Stage5RuntimeServer(env,clock,op->op.apply(delivery),natural,0);server.start();base="http://127.0.0.1:"+server.port();
+        String ref=body(request("POST","/stage5/natural/runs","BOOTSTRAP","{\"query\":\"可用数量大于0的库存\",\"ownerUserId\":\"42\"}")).path("runRef").asText();
+        String plan="""
+            {"action":"QUERY","intents":["INVENTORY"],"orderPk":null,"orderNo":null,"keyword":null,"period":"CURRENT","question":"",
+             "querySpec":{"version":1,"mode":"NEW","queries":[{"domain":"INVENTORY","where":{"field":"quantity_available","op":"GT","value":0},"orderBy":[],"limit":5}],"unresolved":[]}}
+            """;
+        var bad=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(plan);bad.put("sql","SELECT * FROM user");
+        assertEquals(400,request("POST","/stage5/runs/"+ref+"/plan","SUP",bad.toString()).statusCode());
+        var response=request("POST","/stage5/runs/"+ref+"/plan","SUP",plan);
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("QUERY",body(response).at("/plan/action").asText());
+        assertEquals("SUPPLY",body(response).at("/requiredAgents/0").asText());
+    }
     @Test void naturalHttpObservationIsNotSerializedBehindBusinessTool() throws Exception {
         server.close();var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
         var overview=mock(NaturalBusinessReadMapper.class);

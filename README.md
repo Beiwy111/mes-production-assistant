@@ -1,8 +1,8 @@
 # 晶程智造——电脑显示器制造 MES 系统
 
-**2026-11-27 团队同步**：最新生产计划/派工、协作流、全量知识图谱与 PDF 入库展示的更新步骤见[团队同步说明](backend/assistant/deploy/TEAM-SYNC-2026-11-27.md)。公开论文和知识源随仓库提供，Qdrant/Neo4j 在各自电脑初始化；本机密钥和私有数据不随 Git 分享。
+**从 GitHub 克隆后需要大屏数据：** 仓库已附带当前版本的脱敏数据库快照（含 70 张订单及库存、设备、生产、质检和全国地区分布），按 [带数据启动说明](docs/DEPLOY-WITH-DEMO-DATA.md) 恢复到独立 `mes_demo` 后启动；不要只运行前端。数据清单见 [sql/demo](sql/demo/README.md)。
 
-**新电脑独立运行生产协作助手**：在项目根目录运行 `Initialize-Assistant.cmd`。首次初始化的依赖、队友需要填写的两把模型 Key 和验收方法见[新电脑部署说明](backend/assistant/deploy/NEW-COMPUTER.md)。
+专业工程实训改造的运行入口、文件位置、任务证据与演示步骤见 [实训总验收](docs/training/acceptance.md) 和 [部署说明](backend/deploy/training/README.md)。实训环境独立运行在 `http://127.0.0.1:28090`，原业务数据和多 Agent 助手保留。
 
 ## 一、项目简介
 
@@ -48,10 +48,8 @@
 
 ### 智能化功能
 
-- Spring AI
-- ChatClient
-- ChatMemory
-- Tool Calling
+- Dify 多 Agent 工作流与独立 Java 协作运行时
+- Python RAG、Qdrant、Neo4j
 - Python
 - PyTorch
 - Ultralytics YOLOv8
@@ -62,13 +60,17 @@
 
 ```text
 computer
-├─ backend                 Spring Boot 后端工程
-├─ frontend                Vue 3 前端工程
-├─ miniprogram             微信小程序工程
-├─ Mobile-Phone-Defect     YOLOv8 缺陷检测代码及模型
-├─ sql                     数据库脚本
-├─ docs                    项目及部署文档
-├─ .gitignore
+├─ backend                 Spring Boot 后端；assistant 为多 Agent 工作流、RAG 和部署工具
+├─ frontend                Vue 前端；/assistant 为当前多 Agent 对话
+├─ miniprogram             微信小程序
+├─ Mobile-Phone-Defect      YOLO 缺陷检测服务及模型
+├─ face
+│  ├─ compreface            人脸识别部署
+│  └─ face-antispoof        本地活体检测
+├─ sql                     初始化、迁移与修复脚本
+├─ tools                   代码生成、维护、验证与 JMeter 压测工具
+├─ docs                    项目文档、目录对照和演示材料
+├─ Start-Assistant.cmd     本地多 Agent 助手启动入口
 └─ README.md
 ```
 
@@ -102,7 +104,7 @@ computer
 升级已有数据库时，在启动新版后端前，在业务库依次执行
 `sql/migrations/quality_inspection_rounds.sql` 和 `sql/migrations/quality_sample_measurements.sql`。
 这两份迁移从下一次实际操作开始留存检验版本、样机关联和实测记录。
-完成这两份迁移后，从仓库根目录运行 `.\backend\assistant\rag\.venv\Scripts\python.exe .\backend\assistant\deploy\Initialize-MesAssistant.py`，按提示更新本机只读账号的表权限。
+使用生产协作助手的本机部署还需运行 `python backend/assistant/deploy/Prepare-AssistantReadersLocal.py` 更新只读账号的表权限。
 
 ### 启动 YOLOv8 服务
 
@@ -131,11 +133,11 @@ npm install
 npm run dev
 ```
 
-详细的环境配置、数据库导入方式、模型部署步骤和系统演示流程，请查看：
+详细的目录对照、运行入口和资料位置见 [目录导航](docs/DIRECTORY-MAP.md)。
 
-```text
-docs/晶程智造MES系统部署文档.docx
-```
+多 Agent 服务启动见 [助手部署说明](backend/assistant/deploy/README.md)，人脸登录见 [人脸接入说明](backend/docs/face-auth/README.md)。
+
+旧 Spring AI Agent、旧自然语言/语音助手及其页面已移除。当前对话入口为 `/assistant`，保留新助手的生产确认、执行和审计流程。订单识图、质检视觉和财务分析使用独立客户端，继续保留。
 
 ## 七、YOLOv8 智能质检
 

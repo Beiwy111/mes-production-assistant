@@ -2,7 +2,7 @@
 import json,time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/stream-motion');out.mkdir(parents=True,exist_ok=True)
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True);page=browser.new_page(viewport={'width':1440,'height':1000},reduced_motion='no-preference')
  page.goto('http://localhost:5173/login',wait_until='networkidle')

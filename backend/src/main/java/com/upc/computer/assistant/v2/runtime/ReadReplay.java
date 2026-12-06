@@ -13,7 +13,7 @@ record ReadReplay(String query,JsonNode plan,Map<String,Object> prior, String re
 
     static ReadReplay capture(String query,JsonNode input,Map<String,Object> previous,LocalDate day,Map<String,Object> scope) {
         var origin=new LinkedHashMap<String,Object>();
-        if(previous!=null) for(String key:List.of("userQuery","plan","scope","businessSelection","displayedWorkOrders","displayedOrders","displayedInspections","awaitingOrderInput"))
+        if(previous!=null) for(String key:List.of("userQuery","plan","scope","querySelections","businessSelection","displayedWorkOrders","displayedOrders","displayedInspections","awaitingOrderInput"))
             if(previous.containsKey(key))origin.put(key,previous.get(key));
         return new ReadReplay(query,input.deepCopy(),origin,day.toString(),binding(scope));
     }

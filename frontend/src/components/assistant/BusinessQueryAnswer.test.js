@@ -19,6 +19,37 @@ const code = stripTypeScriptTypes(compiled.content, { mode: 'strip' })
 const component = new Function('dependencies', code)(dependencies)
 const render = (message) => renderToString(vue.createSSRApp(component, { message }))
 
+test('a limited display reports the exact match count without calling the total unknown', async () => {
+  const html = await render({ result: { facts: { order: { overview: {
+    domain: 'ORDER', rows: [{ order_no: 'SO-1' }], totalRecords: 12, returnedRecords: 1,
+    truncated: true, sourceComplete: true, limit: 1, appliedQuery: { version: 1 },
+  } } } } })
+  assert.match(html, /符合条件共 12 条/)
+  assert.match(html, /本次展示 1 条/)
+  assert.doesNotMatch(html, /不能据此确定完整总数|查询结果不完整/)
+})
+
+test('an incomplete source still warns that the full total is unknown', async () => {
+  const html = await render({ result: { facts: { order: { overview: {
+    domain: 'ORDER', rows: [{ order_no: 'SO-1' }], totalRecords: null, returnedRecords: 1,
+    truncated: true, sourceComplete: false, appliedQuery: { version: 1 },
+  } } } } })
+  assert.match(html, /不能据此确定完整总数/)
+  assert.doesNotMatch(html, /符合条件共/)
+})
+
+test('inventory-only queries show their conditions and conclusion without duplicating inventory rows', async () => {
+  const html = await render({ result: { facts: { inventory: {
+    overview: { domain: 'INVENTORY', rows: [{ material_name: 'ONLY-IN-INVENTORY-TABLE' }],
+      querySummary: '可用数量 > 10；最多1条', appliedQuery: { version: 1 },
+      totalRecords: 12, returnedRecords: 1, truncated: true, sourceComplete: true },
+    queryConclusion: '符合条件 12 条，本次返回 1 条。',
+  } } } })
+  assert.match(html, /查询条件：可用数量 &gt; 10；最多1条/)
+  assert.match(html, /符合条件 12 条，本次返回 1 条/)
+  assert.doesNotMatch(html, /<table|ONLY-IN-INVENTORY-TABLE/)
+})
+
 test('inspection shows pre-inspection work order alarms only, collapsed even for saved conversations', async () => {
   const trace = { inspection: [{ inspected_at: '2026-07-11 10:30:00' }], alarmRows: [
     { alarm_no: 'BEFORE', reported_at: '2026-07-10 10:30:00' },

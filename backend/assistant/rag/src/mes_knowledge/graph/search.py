@@ -13,14 +13,27 @@ class GraphSearch:
 
     @staticmethod
     def rooted(paths, roots):
-        reached = set(roots)
+        def identity(path, role):
+            source = path[role + '_id']
+            canonical = path.get(role + '_canonical_id')
+            if (path.get(role + '_alignment_status') == 'EXACT_NORMALIZED' and
+                    path.get(role + '_alignment_scope') == 'public:display_reference' and
+                    path.get('graph_release_id') and isinstance(canonical, str) and
+                    re.fullmatch(r'ce_[a-f0-9]{32}', canonical)):
+                return ('canonical', path['graph_release_id'], canonical)
+            return ('source', path.get('graph_release_id'), source)
+
+        reached = {identity(path, role) for path in paths for role in ('subject', 'object')
+                   if path[role + '_id'] in roots or (identity(path, role)[0] == 'canonical' and
+                   set(path.get(role + '_source_entity_ids') or []).intersection(roots))}
         selected = {}
         for hop in (1, 2):
             frontier = set(reached)
             for path in paths:
-                if path['subject_id'] in frontier or path['object_id'] in frontier:
+                subject, object_ = identity(path, 'subject'), identity(path, 'object')
+                if subject in frontier or object_ in frontier:
                     selected.setdefault(path['claim_id'], {**path, 'hops': hop})
-                    reached.update((path['subject_id'], path['object_id']))
+                    reached.update((subject, object_))
         return list(selected.values())
 
     def manifest(self, vector_release):
@@ -52,6 +65,7 @@ class GraphSearch:
                 evidence.append(hit)
                 paths.append({**{k: v for k, v in row.items() if k != 'evidence_chunk_ids'},
                     'graph_release_id': manifest['graph_release_id'], 'evidence_refs': [hit['evidence_ref']],
+                    'evidence_chunk_ids': [hit['chunk_id']],
                     'authority_type': 'PUBLIC_RESEARCH', 'scope': 'RESEARCH_ONLY', 'review_status': 'SOURCE_VERIFIED'})
                 break  # Overlapping chunks support one claim, not independent evidence votes.
         if self.manifest(release)['graph_release_id'] != manifest['graph_release_id']:
@@ -88,12 +102,14 @@ class GraphSearch:
             graph_status = 'UNAVAILABLE_OR_STALE'
             paths, graph_hits = [], []
         combined, seen = [], set()
+        scored_vectors = {hit['evidence_ref']: {key: hit[key] for key in ('score', 'score_kind') if key in hit}
+                          for hit in result['hits']}
         for index in range(max(len(result['hits']), len(graph_hits))):
             for source, pool in [('graph', graph_hits), ('vector', result['hits'])]:
                 if index < len(pool):
                     hit = pool[index]
                     if hit['evidence_ref'] not in seen:
-                        combined.append({**hit, 'retrieval_source': source})
+                        combined.append({**hit, **scored_vectors.get(hit['evidence_ref'], {}), 'retrieval_source': source})
                         seen.add(hit['evidence_ref'])
         limited = combined[:top_k]
         selected_refs = {h['evidence_ref'] for h in limited}
@@ -115,7 +131,21 @@ class GraphSearch:
             except Exception:
                 limited, paths = self._final(release, result['hits'], [], roots)
                 graph_status = 'UNAVAILABLE_OR_STALE'
+        # These are completion receipts, not a simulated stream of graph expansion.
+        # Derive identities only after publication/withdrawal/context-budget checks.
+        receipts = [
+            {'stage': 'VECTOR_SEARCH', 'status': 'COMPLETED',
+             'evidence_refs': [h['evidence_ref'] for h in limited if h['evidence_ref'] in vector_refs]},
+            {'stage': 'ENTITY_MATCH', 'status': 'FAILED' if graph_status == 'UNAVAILABLE_OR_STALE' else 'COMPLETED',
+             'entity_ids': roots if graph_status != 'UNAVAILABLE_OR_STALE' else []},
+            {'stage': 'GRAPH_EXPANSION', 'status': 'FAILED' if graph_status == 'UNAVAILABLE_OR_STALE' else 'COMPLETED',
+             'claim_ids': [p['claim_id'] for p in paths]},
+            {'stage': 'EVIDENCE_SELECTION', 'status': 'COMPLETED',
+             'evidence_refs': [h['evidence_ref'] for h in limited]},
+        ]
+        limited = [{**hit, 'retrieval_rank': rank} for rank, hit in enumerate(limited, 1)]
         return {**result, 'hits': limited, 'status': 'MATCHES' if limited else 'NO_MATCHES',
+            'retrieval_stages': [{**receipt, 'receipt_only': True} for receipt in receipts],
             'mode_requested': 'graph_assisted', 'mode_used': 'graph_assisted' if paths else 'vector',
             'graph_status': graph_status, 'graph_release_id': manifest['graph_release_id'] if paths else None,
             'resolved_entities': roots, 'graph_paths': paths, 'complete': not truncated and graph_status == 'MATCHES',

@@ -4,7 +4,7 @@ from pathlib import Path
 from decimal import Decimal,ROUND_HALF_UP
 from datetime import datetime
 from playwright.sync_api import sync_playwright
-out=Path('docs/ui-verification/p0-restart' if '--restart' in sys.argv else 'docs/ui-verification/p0-keyword' if '--keyword' in sys.argv else 'docs/ui-verification/p0-scopes');out.mkdir(parents=True,exist_ok=True)
+out=Path('frontend/node_modules/.cache/mes/ui-verification/p0-restart' if '--restart' in sys.argv else 'frontend/node_modules/.cache/mes/ui-verification/p0-keyword' if '--keyword' in sys.argv else 'frontend/node_modules/.cache/mes/ui-verification/p0-scopes');out.mkdir(parents=True,exist_ok=True)
 report={'checks':[],'errors':[],'consoleErrors':[]}
 with sync_playwright() as p:
  b=p.chromium.launch(headless=True);context=b.new_context(viewport={'width':1440,'height':900},reduced_motion='reduce')

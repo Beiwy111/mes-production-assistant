@@ -18,7 +18,7 @@ defineEmits(['select'])
           <FileText :size="17"/><span><strong>{{ row.filename }}</strong><time :datetime="row.createdAt">{{ displayDate(row.createdAt) }}</time></span>
         </button></td>
         <td>{{ fileType(row) }}</td><td><span class="state" :data-state="row.status">{{ jobStates[row.status] || row.status }}</span></td>
-        <td>{{ row.datasetName || '私有知识库' }}</td><td class="number">{{ row.counts?.chunks ?? '—' }}</td>
+        <td>{{ row.datasetName || '我的私有知识库' }}</td><td class="number">{{ row.counts?.chunks ?? '—' }}</td>
         <td>{{ indexState(row, 'embedding') }}</td><td>{{ indexState(row, 'graph') }}</td>
       </tr></tbody>
     </table>

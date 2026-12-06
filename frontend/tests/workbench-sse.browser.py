@@ -3,7 +3,7 @@ import json, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-out=Path('docs/ui-verification/dual-stream');out.mkdir(parents=True,exist_ok=True)
+out=(Path(__file__).resolve().parents[1] / 'node_modules/.cache/mes/ui-verification/dual-stream');out.mkdir(parents=True,exist_ok=True)
 script=r"""
 window.__wire=[];window.__renders=[];window.__cut=false;
 setInterval(()=>{const m=document.querySelector('.workbench-message.assistant:last-child');

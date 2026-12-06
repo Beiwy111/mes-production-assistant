@@ -1,6 +1,6 @@
 package com.upc.computer.assistant.v2.operations;
 
-import com.upc.computer.ai.action.*;
+import com.upc.computer.assistant.v2.action.*;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.entity.*;
@@ -16,7 +16,9 @@ import java.util.*;
 
 @Service
 public class ProductionOperationService {
+    @org.springframework.beans.factory.annotation.Autowired private WarehouseInboundChoice inbound;
     @org.springframework.beans.factory.annotation.Autowired private com.upc.computer.service.ProductionPortfolioPlanner portfolio;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.upc.computer.service.CoreReviewVersions reviewVersions;
     private final AgentActionCatalog catalog;
     private final AgentActionPlanService plans;
     private final CustomerOrderMapper orders;
@@ -90,6 +92,7 @@ public class ProductionOperationService {
         }
         catalog.requireAllowed(command.code, session.getRoleCode());
         Map<String,Object> fields = command.bind(text, inputs);
+        if(command==ProductionCommand.INBOUND)return inbound.preview(fields,session,turn.sessionId());
         if(command==ProductionCommand.SCHEDULE && fields.containsKey("orderIds"))return portfolioPreview(turn,fields,session);
         User assignee = command == ProductionCommand.DISPATCH ? dispatching.bind(text, fields) : null;
         String id = (String) fields.get(command.idField);
@@ -103,6 +106,7 @@ public class ProductionOperationService {
         params.remove("planningTask");
         params.remove("staffingPolicy");
         List<Map<String,Object>> schemes = new ArrayList<>();
+        Map<String,Object> planning = new LinkedHashMap<>();
         switch (command) {
             case AUDIT, TO_PLANNER, SCHEDULE -> {
                 CustomerOrder order = orders.customerOrderList().stream().filter(row -> id.equals(row.getOrderNo()))
@@ -117,7 +121,7 @@ public class ProductionOperationService {
                     requireState("仅已审核待移交的订单可提交计划员", order.getAuditStatus(), "APPROVED");
                 else {
                     requireState("订单须审核通过后才能排产", order.getAuditStatus(), "APPROVED", "PLAN_PENDING");
-                    Preview needsDates = schedule(command, fields, params, order, schemes);
+                    Preview needsDates = schedule(command, fields, params, order, schemes, planning);
                     if (needsDates != null) return needsDates;
                 }
             }
@@ -141,7 +145,9 @@ public class ProductionOperationService {
                     }
                     params.remove("assignmentOverrides"); params.remove("excludedOperators");
                 }
+                String revision=reviewVersions!=null?reviewVersions.current():null;
                 params.put("recommendations", dispatching.preview(fields, assignee));
+                if(reviewVersions!=null){reviewVersions.requireCurrent(revision);params.put("reviewVersion",revision);}
             }
             case ACCEPT, PICK, START, REPORT, REMIND -> {
                 DispatchTask task = dispatches.dispatchList().stream().filter(row -> id.equals(row.getDispatchNo()))
@@ -176,10 +182,11 @@ public class ProductionOperationService {
             outcome = new AgentPlanOutcome(outcome.status(),"已准备 **" + count + " 道工序的初步派工安排**。请核对人员与在手任务，可直接对话调整；**确认后才会下发**。",outcome.missingFields(),card);
         }
         return new Preview(outcome.status(), outcome.message(), command.code, fields, outcome.missingFields(), outcome.confirmation(),
-                Map.of(), schemes, schemes.isEmpty() ? null : SCHEME_NOTE);
+                Map.of(), schemes, schemes.isEmpty() ? null : SCHEME_NOTE, planning);
     }
 
     private Preview portfolioPreview(Turn turn,Map<String,Object> fields,LoginResponse session){
+        if(Set.of("MIXED","STOCK_ONLY").contains(Objects.toString(fields.get("fulfillment"),"")) || fields.containsKey("stockQty"))throw new BusinessException(400,"部分库存与部分新生产请先选择一张订单分别设置数量");
         if(fields.containsKey("plannedQty"))throw new BusinessException(400,"多订单按各单实际数量计划，请勿设置统一生产数量；可选择全量新生产");
         fields.putIfAbsent("planStart",LocalDate.now().plusDays(1).toString());
         fields.putIfAbsent("schedulingMode","DELIVERY");fields.putIfAbsent("fulfillment","STOCK_FIRST");
@@ -200,7 +207,7 @@ public class ProductionOperationService {
     private static final String SCHEME_NOTE = "基于订单、库存、BOM、设备、工艺路线实时计算；完工日期及利用率为策略估算，交期/均衡/成本为方案权重。";
 
     private Preview schedule(ProductionCommand command, Map<String,Object> fields, Map<String,Object> params,
-                             CustomerOrder order, List<Map<String,Object>> available) {
+                             CustomerOrder order, List<Map<String,Object>> available, Map<String,Object> planning) {
         LocalDate start = date(fields, "planStart", LocalDate.now().plusDays(1));
         LocalDate end = date(fields, "planEnd", order.getRequiredDeliveryDate());
         if (end == null || end.isBefore(start)) {
@@ -214,19 +221,14 @@ public class ProductionOperationService {
             catch (NumberFormatException ex) { throw new BusinessException(400, "计划数量须为正整数"); }
             if (qty <= 0) throw new BusinessException(400, "计划数量须为正整数");
         }
-        if(qty==0){
-            var context=scheduling.previewOrderContext(order.getOrderNo());
-            if(context!=null && context.get("inventory") instanceof Map<?,?> stock){
-                int demand=((Number)context.getOrDefault("orderQuantity",0)).intValue();
-                int gap=((Number)stock.get("needToProduce")).intValue();
-                if("NEW_PRODUCTION".equals(fields.get("fulfillment")))qty=demand;
-                else if(gap==0){
-                    if("STOCK_FIRST".equals(fields.get("fulfillment")))return new Preview("COMPLETED","**库存可覆盖该订单，无需新增生产计划。** 未发货、未扣减库存、未派工。",command.code,fields,List.of(),null);
-                    return new Preview("NEEDS_INPUT","**现有成品库存可覆盖该订单。** 库存优先时无需新增生产计划；如仍需新生产，可选择全量新生产。此处未发货、未扣库存，也未派工。",command.code,fields,
-                        List.of(new AgentRequiredField("fulfillment","履约方式")),null,
-                        Map.of("fulfillment",List.of(option("STOCK_FIRST","优先库存","结束生产计划预览，库存发运需另行办理"),option("NEW_PRODUCTION","全量新生产","按订购数量核算生产计划"))),List.of(),null);
-                }else qty=gap;
-            }
+        var context=scheduling.previewOrderContext(order.getOrderNo());
+        var choice=ProductionInventoryChoice.resolve(order.getOrderNo(),context,fields);
+        if(choice!=null) {
+            planning.put("inventoryChoice",choice.summary());
+            if(!choice.missing().isEmpty())return new Preview("NEEDS_INPUT",choice.message(),command.code,fields,
+                choice.missing(),null,choice.options(),List.of(),"仅做履约测算；账面可用不代表已质检放行，库存发运需另行办理。",planning);
+            if(choice.productionQty()==0)return new Preview("COMPLETED",choice.message(),command.code,fields,List.of(),null,Map.of(),List.of(),null,planning);
+            qty=choice.productionQty();
         }
         if(qty>0)fields.put("plannedQty",String.valueOf(qty));
         String mode = Objects.toString(fields.get("schedulingMode"), "");
@@ -247,7 +249,7 @@ public class ProductionOperationService {
                         Objects.toString(scheme.get("summary"), "请核对工序排程和冲突提示"))).toList();
                 return new Preview("NEEDS_INPUT", "已比较排程方案，请选择排产策略后生成确认预览", command.code, fields,
                         List.of(new AgentRequiredField("schedulingMode", "排产策略")), null,
-                        Map.of("schedulingMode", choices), available, Objects.toString(comparison.get("dataNote"), SCHEME_NOTE));
+                        Map.of("schedulingMode", choices), available, Objects.toString(comparison.get("dataNote"), SCHEME_NOTE), planning);
             }
             for (Object candidate : schemes) {
                 if (!(candidate instanceof Map<?,?> scheme) || !mode.equals(scheme.get("key"))) continue;
@@ -262,12 +264,14 @@ public class ProductionOperationService {
                     return new Preview("NEEDS_INPUT", "**当前方案无法满足指定交期。** 所选策略按完整工序估算为 **" + estimatedFinish
                         + "** 完工，晚于要求的 **" + end + "**。可调整下方截止日期，或在对话中提出新的数量、策略再重新核算。尚未生成可执行方案，也未修改生产数据。",
                         command.code, fields, List.of(new AgentRequiredField("planEnd", "调整计划截止日期")), null,
-                        Map.of(), available, SCHEME_NOTE);
+                        Map.of(), available, SCHEME_NOTE, planning);
                 params.put("planStart", start.toString());
                 params.put("planEnd", scheme.get("finishDate"));
                 params.put("plannedQty", comparison.get("plannedQty"));
+                if(choice!=null)params.put("inventoryChoice",choice.summary());
                 params.put("schedulingMode", mode);
                 params.put("schedules", rows);
+                if(comparison.get("reviewVersion")!=null)params.put("reviewVersion",comparison.get("reviewVersion"));
                 params.put("saveAction", "draft");
                 if (scheme.get("conflicts") instanceof List<?> conflicts && !conflicts.isEmpty()) params.put("conflicts", conflicts);
                 return null;

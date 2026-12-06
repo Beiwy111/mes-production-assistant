@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { approvedSopSources, knowledgeSources, resultCsv } from './knowledgeSources.js'
+import { knowledgeEvidence } from './workbenchEvidence.js'
+
+test('uploaded citations retain source order, location and unreviewed graph evidence', () => {
+  const doc='a'.repeat(32), version='b'.repeat(64), chunk='12345678-1234-4234-9234-123456789abc'
+  const hit={document_id:doc,release_id:doc,chunk_id:chunk,document_version:version,evidence_ref:`upload:${doc}:${chunk}:${version}`,
+    authority_type:'PRIVATE_UPLOAD',scope:'USER_UPLOADS',owner_id:1,index_revision:'one',title:'内部资料.txt',text:'Pump A uses Valve B.',location:'section:2',location_type:'document',page_start:1,page_end:1}
+  const path={claim_id:'claim',graph_release_id:doc,document_id:doc,document_version:version,subject_name:'Pump A',object_name:'Valve B',relation:'uses',quote:hit.text,
+    evidence_refs:[hit.evidence_ref],authority_type:'PRIVATE_UPLOAD',scope:'USER_UPLOADS',owner_id:1,review_status:'UNREVIEWED'}
+  const message={result:{knowledgeEvidence:[{agentId:'QUALITY',status:'MATCHES',mode_used:'graph_assisted',graph_status:'MATCHES',hits:[hit],graph_paths:[path]}]}}
+  const sources=knowledgeSources(message)
+  assert.equal(sources.length,1);assert.equal(sources[0].id,'S1');assert.equal(sources[0].location,'section:2')
+  assert.equal(sources[0].documentId,doc);assert.equal(sources[0].url,undefined)
+  const bundle=knowledgeEvidence(message.result)[0]
+  assert.equal(bundle.hits.length,1);assert.equal(bundle.paths.length,1);assert.equal(bundle.paths[0].review_status,'UNREVIEWED')
+  path.quote='forged quote'
+  assert.equal(knowledgeEvidence(message.result)[0].paths.length,0)
+})
 
 test('approved SOP citations require a version and section and disappear when invalidated', () => {
   const hit = { evidence_ref:'sop:station:3', title:'装配作业规程', version:'3', section:'4.2', text:'内部段落' }

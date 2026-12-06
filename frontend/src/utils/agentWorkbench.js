@@ -1,3 +1,5 @@
+import { normalizeRetrievalReceipt } from '../components/assistant/knowledge/retrievalTrace.js'
+import { normalizeChatImages } from './chatImages.js'
 /** Presentation state for observed events. Never infer that an expert has run. */
 export const AGENTS = Object.freeze({
   SUP: {
@@ -119,7 +121,7 @@ const businessAgent = (id) => id !== 'SUP' && Object.hasOwn(AGENTS, id)
 const WORKFLOW_LIMIT = 1024
 const WORKFLOW_STATUSES = new Set(['RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'])
 const COORDINATION_KINDS = new Set(['PLAN_CONFIRMED', 'SUMMARIZING', 'CANCELLED'])
-const TASK_KINDS = new Set(['AGENT_STARTED', 'STEP_STARTED', 'STEP_COMPLETED', 'HANDOFF', 'AGENT_COMPLETED', 'CALCULATION'])
+const TASK_KINDS = new Set(['AGENT_STARTED', 'STEP_STARTED', 'STEP_COMPLETED', 'HANDOFF', 'AGENT_COMPLETED', 'CALCULATION', 'RETRIEVAL_STAGE', 'COLLABORATION_REQUESTED'])
 
 function workflowPlan(plan) {
   if (!['QUERY', 'CLARIFY', 'UNSUPPORTED'].includes(plan?.action) ||
@@ -157,6 +159,10 @@ function normalizeWorkflow(value, runId) {
       if (!businessAgent(item.fromAgent) || item.toAgent !== agentId || item.fromAgent === agentId || status !== 'COMPLETED') continue
       event.fromAgent = item.fromAgent
       event.toAgent = item.toAgent
+    }
+    if (kind === 'RETRIEVAL_STAGE') {
+      event.retrieval = normalizeRetrievalReceipt(item.retrieval)
+      if (!event.retrieval) continue
     }
     events.set(seq, event)
   }
@@ -233,7 +239,7 @@ export const canSubmitNaturalQuestion = ({ admin, connection, busy, text }) =>
 // This is only a continuation reference. The server validates its owner and session.
 export function buildNaturalRequest(session, text, requestId) {
   const previous = [...(session.messages || [])].reverse().find((message) =>
-    message.role === 'assistant' && !message.modelSource && (message.imageQuestion || (!message.orderFlow && message.status === 'COMPLETED' &&
+    message.role === 'assistant' && (message.imageQuestion || (!message.orderFlow && message.status === 'COMPLETED' &&
     typeof message.result?.reply === 'string')),
   )
   const canContinue = previous && (!previous.imageQuestion || previous.photoComparison) && !previous.evidenceInvalidated &&
@@ -389,8 +395,6 @@ export function restoreSessions(raw) {
       .map((s) => ({
         id: clip(s.id, 160),
         title: clip(s.title, 80),
-        modelSource: ['API', 'LOCAL'].includes(s.modelSource) ? s.modelSource : 'WORKFLOW',
-        ragEnabled: s.ragEnabled === true,
         renamed: s.renamed === true,
         updatedAt: Number(s.updatedAt) || 0,
         orderPk: clip(s.orderPk, 20),
@@ -427,7 +431,9 @@ export function restoreSessions(raw) {
               : []
             const item = {
               id: clip(m.id, 160) || uniqueId(),
+              historyRestored: true,
               role: m.role,
+              ...(m.role === 'user' && Array.isArray(m.images) ? { images: normalizeChatImages(m.images) } : {}),
               text: m.role === 'user' && messages[index + 1]?.imageUpload
                 ? clip(m.text, 64000).replace(/\n📎 [^\r\n]+\.(?:jpe?g|png)$/i, '') : clip(m.text, 64000),
               status: STATES.has(m.status) ? m.status : 'INTERRUPTED',
@@ -453,10 +459,6 @@ export function restoreSessions(raw) {
             if (m.photoComparison && !m.evidenceInvalidated && !m.workflow?.invalidated) item.photoComparison = clip(m.photoComparison, 8000)
             if (m.imageQuestion === true) item.imageQuestion = true
             if (m.orderMessage === true) item.orderMessage = true
-            if (['API', 'LOCAL'].includes(m.modelSource)) {
-              item.modelSource = m.modelSource
-              item.ragEnabled = m.ragEnabled === true
-            }
             if (m.orderFlow && typeof m.orderFlow === 'object') {
               item.orderFlow = { needsRecovery: true, steps: [],
                 ...(m.orderFlow.orderDraft?.id ? { orderDraft: { id: clip(String(m.orderFlow.orderDraft.id), 160) } } : {}) }
@@ -516,12 +518,12 @@ export function serializeWorkbenchSessions(sessions) {
     title: !session.renamed && session.messages.some((m) => m.orderMessage || m.orderFlow) ? '订单会话' : session.title,
     messages: session.messages.slice(-40).map((message) => message.orderMessage || message.orderFlow ? {
       id: message.id, role: message.role, status: message.status, profile: 'AUTO',
-      ...(message.modelSource ? { modelSource: message.modelSource, ragEnabled: message.ragEnabled === true } : {}),
       text: message.role === 'user' ? '订单信息（仅在当前页面显示）' : '订单会话已保存，请恢复草稿查看当前状态。',
       orderMessage: true,
       ...(message.orderFlow ? { orderFlow: { needsRecovery: true,
         ...(message.orderFlow.orderDraft?.id ? { orderDraft: { id: message.orderFlow.orderDraft.id } } : {}) } } : {}),
     } : message.productionFlow ? savedProductionMessage(message) : ({ ...message,
+      ...(message.images ? { images: normalizeChatImages(message.images) } : {}),
       text: clip(message.text, 64000), result: message.result ? { ...message.result, reply: clip(message.result.reply, 64000) } : null,
     })),
   }))

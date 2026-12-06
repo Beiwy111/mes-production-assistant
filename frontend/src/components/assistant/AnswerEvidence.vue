@@ -5,6 +5,7 @@ import { businessSnapshot } from '@/utils/businessPresentation'
 import { inventorySnapshot } from '@/utils/inventoryPresentation'
 import BusinessQueryAnswer from './BusinessQueryAnswer.vue'
 import InventoryAnswer from './InventoryAnswer.vue'
+import DataReveal from './effects/DataReveal.vue'
 
 const AnswerChart = defineAsyncComponent(() => import('./AnswerChart.vue'))
 const props = defineProps({ message: { type: Object, required: true } })
@@ -20,7 +21,7 @@ const plots = computed(() => analysisVisuals(props.message))
   <section v-if="(message.text || message.status !== 'RUNNING') && (plots.metrics.length || plots.charts.length)" aria-label="分析指标与图表" class="analysis-visuals">
     <dl v-if="plots.metrics.length" class="analysis-metrics">
       <div v-for="metric in plots.metrics" :key="metric.label">
-        <dt>{{ metric.label }}</dt><dd>{{ metric.value }} <small>{{ metric.unit }}</small><span v-if="metric.detail" class="metric-detail">{{ metric.detail }}</span></dd>
+        <dt>{{ metric.label }}</dt><dd><DataReveal :value="metric.value" /> <small>{{ metric.unit }}</small><span v-if="metric.detail" class="metric-detail">{{ metric.detail }}</span></dd>
       </div>
     </dl>
     <p v-if="message.result?.facts?.quality?.qualityStatistics?.scopeNote" class="sample-scope">{{ message.result.facts.quality.qualityStatistics.scopeNote }}</p>

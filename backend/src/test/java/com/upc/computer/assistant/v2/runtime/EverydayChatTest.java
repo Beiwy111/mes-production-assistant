@@ -5,6 +5,13 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EverydayChatTest {
+    @Test void qualityCollaborationDoesNotBecomeAProductionWrite() {
+        String question = "请分析检验单 QI202611001 的质量异常。请由质量专家先初查，再请设备专家独立协查关联设备、报警和报工记录，最后由质量专家结合设备证据复核。区分已记录事实、可能原因和仍需现场验证的问题。";
+        for (String context : java.util.List.of("NEW", "BUSINESS", "PRODUCTION_ACTION"))
+            assertEquals("FALLBACK", EverydayChat.localRoute(question, context), context);
+        assertTrue(BusinessReadIntent.inspectionRead(question));
+    }
+
     @Test void productionRequestsAndReadQuestionsRemainSeparate() {
         for (String text : java.util.List.of("请为订单 CO123 制定生产计划","把已审核的订单提交给计划员","请把主板装配派给张三",
                 "可以帮我为计划 PP123 派工吗？","你能帮我去排产吗","帮我去制定生产计划呢","智能排产","下发订单","报工 DT123，完成了10台"))

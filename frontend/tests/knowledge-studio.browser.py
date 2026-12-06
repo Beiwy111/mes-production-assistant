@@ -53,13 +53,19 @@ with sync_playwright() as playwright:
     page.route('**/ingestion/jobs/sample', lambda r: respond(r, job))
     page.goto(BASE + '/__graph_fixture')
     page.evaluate("""async (folder) => {
-      const canvasSource = await (await fetch(folder+'DynamicKnowledgeGraphCanvas.vue')).text()
+      const canvasSource = await (await fetch(folder+'KnowledgeGraph2D.vue')).text()
       // The tested component and fixture must share Vite's optimized Vue/ECharts instances.
       const dependency = name => canvasSource.split('"').find(url=>url.includes('/deps/'+name+'.js'))
-      const { createApp, h } = await import(dependency('vue'))
+      const { createApp, h, reactive } = await import(dependency('vue'))
       const { getInstanceByDom } = await import(dependency('echarts_core'))
       const Studio = (await import(folder+'KnowledgeStudio.vue')).default
-      createApp({render:()=>h(Studio,{canIngest:true,token:'sample-session'})}).mount('#app')
+      const NativeWorker=window.Worker
+      window.graphWorkerCounts={full:0,projection:0}
+      window.Worker=class extends NativeWorker {
+        postMessage(message,...args){window.graphWorkerCounts[message.kind==='projection'?'projection':'full']++;super.postMessage(message,...args)}
+      }
+      window.testMessage=reactive({id:'test-message',status:'RUNNING',workflow:{events:[]}})
+      createApp({render:()=>h(Studio,{canIngest:true,token:'sample-session',message:window.testMessage})}).mount('#app')
       window.pointOf = id => {
         const container = document.querySelector('.kg-chart')
         const chart = getInstanceByDom(container)
@@ -68,17 +74,38 @@ with sync_playwright() as playwright:
         const box = container.getBoundingClientRect()
         return [box.x+x,box.y+y]
       }
+      window.firstCommunity = () => getInstanceByDom(document.querySelector('.kg-chart')).getOption().series[0].data.find(node=>node.count>1)?.id
     }""", FOLDER)
     page.get_by_role('button',name='公开知识库总览',exact=True).click()
     expect(page.locator('.kg-scope')).to_contain_text('全库 2 份文档 · 115 个片段 · 120 个节点')
-    expect(page.locator('.kg-overview')).to_contain_text('已展示 120 / 120 节点')
+    expect(page.locator('.kg-overview')).to_contain_text('/ 120 个原始节点已展开')
+    expect(page.locator('.kg-viewport')).to_have_attribute('data-total-nodes', '120')
+    expect(page.locator('.kg-viewport')).to_have_attribute('aria-busy', 'false')
+    page.wait_for_function("Number(document.querySelector('.kg-viewport')?.dataset.visibleNodes)>0")
+    assert int(page.locator('.kg-viewport').get_attribute('data-visible-nodes')) < 120
+    worker_counts = page.evaluate('({...graphWorkerCounts})')
+    page.evaluate("testMessage.workflow.events.push({seq:1,kind:'RETRIEVAL_STAGE',agentId:'QUALITY',retrieval:{stage:'KNOWLEDGE_RETRIEVAL',status:'RUNNING',receiptOnly:false,nodeIds:[]}})")
+    page.wait_for_timeout(120)
+    assert page.evaluate('({...graphWorkerCounts})') == worker_counts, 'progress-only events must not recompute graph layouts'
+    initial_visible = int(page.locator('.kg-viewport').get_attribute('data-visible-nodes'))
+    community = page.evaluate('firstCommunity()')
+    assert community
+    page.mouse.click(*page.evaluate('id => pointOf(id)', community))
+    page.wait_for_function('(initial) => Number(document.querySelector(".kg-viewport").dataset.visibleNodes)>initial', arg=initial_visible)
+    page.get_by_label('折叠所有社区', exact=True).click()
+    page.wait_for_function('(initial) => Number(document.querySelector(".kg-viewport").dataset.visibleNodes)<=initial', arg=initial_visible)
     expect(page.get_by_role('button',name='下一页节点')).to_have_count(0)
     catalog_hits.append(dict(catalog_hits[0], chunk_id='new', evidence_ref='r:Q:new'))
+    page.get_by_label('定位节点', exact=True).select_option('entity:g:M')
+    expect(page.locator('.node-head h3')).to_have_text('Mura')
     page.get_by_role('button',name='刷新目录').click()
     expect(page.locator('.kg-scope')).to_contain_text('全库 2 份文档 · 116 个片段 · 121 个节点')
+    expect(page.locator('.node-head h3')).to_have_text('Mura')
     page.get_by_label('浏览文档').select_option('P')
-    expect(page.locator('.kg-overview')).to_contain_text('5 节点')
+    expect(page.locator('.kg-overview')).to_contain_text('/ 5 个原始节点已展开')
+    expect(page.locator('.kg-viewport')).to_have_attribute('aria-busy', 'false')
     page.get_by_label('图谱布局', exact=True).select_option('layered')
+    page.wait_for_timeout(120)
     document = 'doc:P:v1'
     position = page.evaluate('id => pointOf(id)', document)
     page.mouse.click(*position)
@@ -120,12 +147,17 @@ with sync_playwright() as playwright:
     page.get_by_label('搜索图谱节点').fill('Optics')
     expect(page.locator('.node-head h3')).to_have_text('Optics')
     page.get_by_role('button',name='GraphRAG',exact=True).click()
-    expect(page.locator('.kg-overview')).to_contain_text('3 节点')
+    expect(page.locator('.kg-viewport')).to_have_attribute('data-total-nodes', '5')
+    expect(page.locator('.node-head h3')).to_have_text('Optics')
     page.get_by_role('button',name='公开资料检索',exact=True).click()
     expect(page.get_by_text('输入关键词检索公开资料。')).to_be_visible()
     page.get_by_label('公开知识检索词').fill('Mura')
     page.get_by_role('button',name='检索资料',exact=True).click()
     expect(page.locator('.kg-scope')).to_contain_text('当前范围 1 个片段 · 5 个节点')
+    page.get_by_role('tab', name='检索轨迹', exact=True).click()
+    expect(page.locator('.retrieval-trace')).to_contain_text('本次检索回执')
+    expect(page.locator('.retrieval-trace')).to_contain_text('完成回执')
+    page.get_by_role('tab', name='节点详情', exact=True).click()
     page.get_by_label('公开知识检索词').fill('资料对照')
     page.get_by_role('button',name='检索资料',exact=True).click()
     page.get_by_label('来源文档', exact=True).select_option(label='Factory notes')
@@ -142,6 +174,13 @@ with sync_playwright() as playwright:
     page.get_by_label('定位节点', exact=True).select_option(label='文档 · 检验.md')
     page.locator('.evidence summary').first.click()
     expect(page.get_by_role('button',name='下载原文件')).to_be_visible()
+    page.get_by_label('切换为三维图谱', exact=True).click()
+    expect(page.locator('.kg-three')).to_be_visible()
+    expect(page.locator('.kg-three canvas')).to_have_count(2)
+    expect(page.locator('.node-head h3')).to_have_text('检验.md')
+    page.get_by_label('切换为二维图谱', exact=True).click()
+    expect(page.locator('.kg-chart')).to_be_visible()
+    expect(page.locator('.node-head h3')).to_have_text('检验.md')
     assert not errors, errors
     print('Knowledge Studio browser checks passed')
     browser.close()

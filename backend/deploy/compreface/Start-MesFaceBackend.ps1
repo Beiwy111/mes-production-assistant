@@ -3,6 +3,19 @@ param([ValidateRange(1024,65535)][int]$Port = 8088, [string]$Profiles = $env:SPR
 $ErrorActionPreference = 'Stop'
 $backend = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $env:COMPREFACE_RECOGNITION_API_KEY -or -not $env:COMPREFACE_DETECTION_API_KEY) { throw 'Set the two service API Keys in this PowerShell process first; use Set-FaceEnvironment.ps1.' }
+if ($env:FACE_AUTH_ALLOW_DEMO_LOGIN -eq 'true') {
+    if (-not $env:FACE_AUTH_LIVENESS_URL) { $env:FACE_AUTH_LIVENESS_URL = 'http://127.0.0.1:8011' }
+    if (-not $env:FACE_AUTH_LIVENESS_API_KEY) {
+        $padKeyPath = Join-Path (Split-Path -Parent $backend) 'face\face-antispoof\.runtime\api-key.txt'
+        if (Test-Path -LiteralPath $padKeyPath -PathType Leaf) {
+            $env:FACE_AUTH_LIVENESS_API_KEY = [System.IO.File]::ReadAllText($padKeyPath).Trim()
+        }
+    }
+    if (-not $env:FACE_AUTH_LIVENESS_API_KEY -or $env:FACE_AUTH_LIVENESS_API_KEY.Length -lt 32 -or $env:FACE_AUTH_LIVENESS_API_KEY -cmatch '[^\x21-\x7e]') {
+        throw 'Start the face-antispoof sidecar first, or set FACE_AUTH_LIVENESS_API_KEY to its secret (at least 32 printable ASCII characters, no whitespace). Face login requires local PAD.'
+    }
+    Write-Host 'Face login requires the configured local RGB PAD sidecar to be healthy; password login remains available.'
+}
 $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
 if ($listeners.Count) {
     if (-not $RestartCurrentMes -or $listeners.Count -ne 1) { throw "Port $Port is occupied. Stop the existing backend or use -RestartCurrentMes for this checkout's Maven process." }

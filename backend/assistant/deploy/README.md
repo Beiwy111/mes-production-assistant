@@ -1,5 +1,7 @@
 # 配置与部署
 
+> 2026-11-29：当前多 Agent 工作台启动入口为根目录 `Start-Assistant.cmd`。旧 Spring AI 和语音助手已移除；下方阶段文档中的“原助手/旧开关”仅为历史记录。当前入口见根 README 与 `docs/DIRECTORY-MAP.md`。
+
 第五阶段已发布总协调与六专家的独立Dify工作流，配有单独Java只读预览入口。2026-11-09已完成订单101的真实交付链及六专家扩展知识调用，最终仍明确证据不足，尚未切换MES助手。详见[第五阶段指南](STAGE5-AGENTS-SETUP.md)。不要为预览打开原MES新助手开关。
 
 第四阶段已部署独立Neo4j并连接Python/Qdrant，新增独立Dify图增强问答；原MES入口不切换。启动、可视化、维护与业务同步边界见[第四阶段指南](STAGE4-GRAPHRAG-SETUP.md)。本机公共演示已复用现有API配置，不需要新增密钥。

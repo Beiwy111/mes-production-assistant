@@ -131,7 +131,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { interpret, execute } from '@/api/assistant'
 import { createWorkshopScene, mergeWorkshopData } from '@/composables/useWorkshopScene'
 import { useMesStore } from '@/stores/mes'
 import { useUserStore } from '@/stores/user'
@@ -325,26 +324,6 @@ function finishDrag() {
   dragGhostEl = null
 }
 
-async function publishProductionNotice(content) {
-  try {
-    const proposal = await interpret({
-      sessionId: `workshop-board-${Date.now()}`,
-      text: `通知生产 ${content}`,
-      module: 'production'
-    })
-    if (proposal?.type !== 'confirm' || !proposal?.proposalId) return false
-    const result = await execute({
-      proposalId: proposal.proposalId,
-      decision: 'APPROVE',
-      operator: userStore.userInfo?.username || '',
-      roleKey: userStore.roleKey || 'manager'
-    })
-    return !!result?.ok
-  } catch {
-    return false
-  }
-}
-
 async function cancelDispatch(operator) {
   if (!operator?.dispatchId || cancellingDispatchId.value) return
   cancellingDispatchId.value = operator.dispatchId
@@ -362,8 +341,7 @@ async function cancelDispatch(operator) {
     dropFeedback.value = `${operator.displayName} · 已从${workshopName}取消派工`
     clearTimeout(feedbackTimer)
     feedbackTimer = setTimeout(() => { dropFeedback.value = '' }, 1800)
-    const notified = await publishProductionNotice(`${operator.displayName}在${workshopName}的派工已由生产主管取消，请停止该任务并等待重新派工。`)
-    ElMessage.success(notified ? '派工已取消，操作员通知已同步' : '派工已取消；通知服务暂未响应')
+    ElMessage.success('派工已取消')
   } catch (error) {
     ElMessage.error(error?.message || '取消派工失败，请稍后重试')
   } finally {
@@ -472,8 +450,7 @@ async function handleDrop(event) {
       dropFeedback.value = ''
       sceneApi?.setDropTarget('', '')
     }, 1800)
-    const notified = await publishProductionNotice(`${operator.displayName}已派往${workshop.name}执行${workshop.parentStepName || workshop.taskTitle}，请及时在操作员端接收任务。`)
-    ElMessage.success(notified ? `已将${operator.displayName}派往${workshop.name}，任务通知已同步` : `已完成派工；操作员端待办已同步`)
+    ElMessage.success(`已将${operator.displayName}派往${workshop.name}，操作员端待办已同步`)
   } catch (error) {
     sceneApi.setDropTarget('', '')
     ElMessage.error(error?.message || '派工失败，请稍后重试')

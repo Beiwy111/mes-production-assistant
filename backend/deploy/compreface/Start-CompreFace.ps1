@@ -7,4 +7,4 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
-& (Join-Path $repository 'compreface\Start-CompreFace.ps1') @PSBoundParameters
+& (Join-Path $repository 'face\compreface\Start-CompreFace.ps1') @PSBoundParameters

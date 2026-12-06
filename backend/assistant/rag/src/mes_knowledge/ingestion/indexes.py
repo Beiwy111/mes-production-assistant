@@ -4,6 +4,8 @@ import os
 
 from neo4j import GraphDatabase
 from qdrant_client import QdrantClient, models
+from .evidence import annotate_identity
+from ..graph.alignment import literal_mention
 
 COLLECTION = 'mes_admin_uploads_e5small_614241f6_v1'
 
@@ -53,6 +55,14 @@ class PrivateIndexes:
     def write_graph(self, job_id, filename, chunks, entities, relations):
         if self.graph is None:
             raise RuntimeError('请配置可写的私有 Neo4j 实例')
+        entities = [annotate_identity(entity) for entity in entities]
+        chunk_ids = {chunk['id'] for chunk in chunks}
+        chunk_text = {chunk['id']: chunk['text'] for chunk in chunks}
+        if any(entity.get('jobId', job_id) != job_id or not entity.get('chunkIds') or
+               not set(entity['chunkIds']) <= chunk_ids or
+               any(not literal_mention(entity['name'], chunk_text.get(chunk_id, '')) for chunk_id in entity['chunkIds'])
+               for entity in entities):
+            raise ValueError('Upload identity lacks same-job evidence')
         with self.graph.session(database='neo4j') as session:
             session.run('CREATE CONSTRAINT upload_node_id IF NOT EXISTS '
                         'FOR (n:UploadNode) REQUIRE n.id IS UNIQUE').consume()
@@ -67,13 +77,16 @@ class PrivateIndexes:
                        'CREATE (d)-[:HAS_CHUNK]->(c)', j=job_id, rows=records).consume()
                 for start in range(0, len(entities), 256):
                     tx.run('UNWIND $rows AS row CREATE (e:UploadNode:UploadEntity {id:row.id,jobId:$j,name:row.name,reviewStatus:row.reviewStatus}) '
-                           'WITH row,e UNWIND row.chunkIds AS cid MATCH (c:UploadNode {id:cid}) '
+                           'SET e.canonicalId=row.canonicalId, e.entityKind=row.entityKind, '
+                           'e.alignmentScope=row.alignmentScope, e.alignmentStatus=row.alignmentStatus, '
+                           'e.sourceEntityIds=row.sourceEntityIds '
+                           'WITH row,e UNWIND row.chunkIds AS cid MATCH (c:UploadNode {id:cid,jobId:$j}) '
                            'CREATE (e)-[:MENTIONED_IN]->(c)', j=job_id, rows=entities[start:start+256]).consume()
                 for start in range(0, len(relations), 256):
-                    tx.run('UNWIND $rows AS row MATCH (a:UploadNode {id:row.source}), (b:UploadNode {id:row.target}) '
+                    tx.run('UNWIND $rows AS row MATCH (a:UploadNode {id:row.source,jobId:$j}), (b:UploadNode {id:row.target,jobId:$j}) '
                            'CREATE (a)-[:EVIDENCED_RELATION {kind:row.type,chunkId:row.chunkId,quote:row.quote,'
                            'reviewStatus:row.reviewStatus,extractionMethod:row.extractionMethod}]->(b)',
-                           rows=relations[start:start+256]).consume()
+                           j=job_id, rows=relations[start:start+256]).consume()
                 tx.commit()
 
     def remove_graph(self, job_id):
@@ -91,15 +104,20 @@ class PrivateIndexes:
         ids = [h['chunkId'] for h in hits]
         with self.graph.session(database='neo4j') as session:
             entities = session.run('UNWIND $ids AS id MATCH (c:UploadNode {id:id})<-[:MENTIONED_IN]-(e:UploadEntity) '
+                                   'WHERE e.jobId=c.jobId AND e.jobId IN $jobs '
                                    'RETURN e.id AS id,e.name AS name,e.jobId AS jobId,e.reviewStatus AS reviewStatus,'
+                                   'e.canonicalId AS canonicalId,e.entityKind AS entityKind, '
+                                   'e.alignmentStatus AS alignmentStatus,e.alignmentScope AS alignmentScope, '
+                                   'e.sourceEntityIds AS sourceEntityIds, '
                                    'collect(DISTINCT c.id) AS chunkIds',
-                                   ids=ids).data()
+                                   ids=ids, jobs=job_ids).data()
             relations = session.run('UNWIND $ids AS id MATCH (c:UploadNode {id:id})<-[:MENTIONED_IN]-(a:UploadEntity)'
                                     '-[r:EVIDENCED_RELATION]->(b:UploadEntity) WHERE r.chunkId=id '
+                                    'AND a.jobId=c.jobId AND b.jobId=c.jobId AND a.jobId IN $jobs '
                                     'RETURN a.id AS source,b.id AS target,r.kind AS type,r.quote AS quote,'
                                     'r.chunkId AS chunkId,a.jobId AS jobId,r.reviewStatus AS reviewStatus,'
-                                    'r.extractionMethod AS extractionMethod', ids=ids).data()
-        return {'hits': hits, 'entities': entities, 'relations': relations}
+                                    'r.extractionMethod AS extractionMethod', ids=ids, jobs=job_ids).data()
+        return {'hits': hits, 'entities': [annotate_identity(entity) for entity in entities], 'relations': relations}
 
     def close(self):
         if self.vector is not None:

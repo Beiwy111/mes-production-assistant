@@ -15,11 +15,13 @@ import java.util.function.Consumer;
 @Component
 public class ProductionTaskModel {
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Value("${assistant.workbench-url:http://127.0.0.1:18083}")
+    private String workbenchUrl="http://127.0.0.1:18083";
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     public ProductionTaskModel(ObjectMapper json){this.json=json;}
     public JsonNode plan(String authorization, Map<String,Object> input,Consumer<String> onText) {
         try {
-            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:18083/assistant-workbench/task-plan"))
+            var request=HttpRequest.newBuilder(URI.create(workbenchUrl+"/assistant-workbench/task-plan"))
                 .timeout(Duration.ofSeconds(40)).header("Authorization",authorization).header("Content-Type","application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(input))).build();
             var response=http.send(request,HttpResponse.BodyHandlers.ofInputStream());

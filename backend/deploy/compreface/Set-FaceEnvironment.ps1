@@ -12,5 +12,5 @@ $env:COMPREFACE_RECOGNITION_API_KEY = Read-ProcessSecret 'CompreFace Recognition
 $env:COMPREFACE_DETECTION_API_KEY = Read-ProcessSecret 'CompreFace Detection service API Key'
 $env:FACE_AUTH_ENABLED = 'true'
 $env:FACE_AUTH_ALLOW_DEMO_LOGIN = 'true'
-Write-Host 'Configured for this PowerShell process only. Demo login enabled; reliable liveness is NOT available.'
+Write-Host 'Configured for this PowerShell process only. Face login additionally requires the separately configured local RGB PAD sidecar; it remains demo-only and does not resist every attack.'
 Write-Host 'Start the backend from this same terminal. Keys were not written to disk or printed.'

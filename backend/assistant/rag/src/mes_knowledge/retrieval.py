@@ -1,5 +1,6 @@
 """Release-filtered public evidence retrieval. No business data or caller-defined ACLs."""
 import json
+import math
 import re
 import threading
 from pathlib import Path
@@ -69,8 +70,9 @@ class KnowledgeStore:
         hit.update(release_id=release_id,
                    evidence_ref=f"{release_id}:{payload['document_id']}:{payload['chunk_id']}",
                    evidence_path=f"/internal/knowledge/evidence/{release_id}/{payload['chunk_id']}")
-        if score is not None:
+        if score is not None and math.isfinite(float(score)):
             hit['score'] = float(score)
+            hit['score_kind'] = 'cosine'
         return hit
 
     def query(self, query: str, top_k: int, hybrid: bool = False):
@@ -96,10 +98,13 @@ class KnowledgeStore:
                         break
                 payloads = {doc['chunk_id']: doc for doc in documents}
                 vector_ids = [point.payload['chunk_id'] for point in points]
+                vector_scores = {point.payload['chunk_id']: point.score for point in points}
                 lexical_ids = [identifier for identifier, _ in bm25_rank(query, documents, max(24, top_k*3))]
                 ranked = reciprocal_rank_fusion(vector_ids, lexical_ids, max(24, top_k*3))
                 from types import SimpleNamespace
-                points = [SimpleNamespace(payload=payloads[identifier], score=None)
+                # Keep the actual vector component without using it to reorder
+                # RRF output. Lexical-only candidates have no cosine measurement.
+                points = [SimpleNamespace(payload=payloads[identifier], score=vector_scores.get(identifier))
                           for rank, identifier in enumerate(ranked, 1) if identifier in payloads]
             withdrawn = self.withdrawn()  # Recheck revocation after the potentially slow embedding/query.
             if self.active()['release_id'] != manifest['release_id']:
@@ -112,7 +117,7 @@ class KnowledgeStore:
                     continue
                 identity = payload['document_id'], payload['chunk_id']
                 if identity not in seen:
-                    hits.append(self._hit(payload, manifest['release_id'], point.score))
+                    hits.append({**self._hit(payload, manifest['release_id'], point.score), 'retrieval_rank': len(hits)+1})
                     seen.add(identity)
                 if len(hits) == top_k:
                     break

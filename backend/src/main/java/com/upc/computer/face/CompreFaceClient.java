@@ -44,6 +44,11 @@ public class CompreFaceClient {
         validateSubject(subject);
         call("DELETE", "/api/v1/recognition/subjects/" + subject, properties.getRecognitionApiKey(), null, Map.of());
     }
+    /** Read-only recognition API/auth check. It does not test detection or recognition quality. */
+    public void probeRecognition() {
+        JsonNode result = call("GET", "/api/v1/recognition/subjects", properties.getRecognitionApiKey(), null, Map.of());
+        if (!result.path("subjects").isArray()) throw invalidResponse();
+    }
     private JsonNode call(String method, String path, String key, byte[] image, Map<String, Object> params) {
         properties.requireService();
         try {

@@ -2,6 +2,8 @@
 import { reactive } from 'vue'
 import ProductionParameters from './ProductionParameters.vue'
 import ProductionPlanningSummary from './ProductionPlanningSummary.vue'
+import ProductionInventoryChoice from './ProductionInventoryChoice.vue'
+import WarehouseInboundMap from './WarehouseInboundMap.vue'
 const props = defineProps({ flow: { type: Object, required: true }, latest: Boolean, busy: Boolean })
 defineEmits(['decision', 'supplement', 'operator-change'])
 const statuses = { PENDING: '待确认', EXECUTED: '已执行', REJECTED: '已取消', FAILED: '未完成' }
@@ -9,6 +11,8 @@ const inputs = reactive(Object.fromEntries((props.flow.missingFields || []).map(
 const inputTypes = { reportQty: 'number', plannedQty: 'number', planStart: 'date', planEnd: 'date', startTime: 'datetime-local', endTime: 'datetime-local' }
 </script>
 <template>
+  <WarehouseInboundMap v-if="flow.planning?.warehouse" :value="flow.planning.warehouse" :selected="inputs.slotCode || flow.fields?.slotCode" :disabled="busy || !latest || flow.status !== 'NEEDS_INPUT' || !flow.missingFields?.some(f => f.name === 'slotCode')" @select="inputs.slotCode = $event" />
+  <ProductionInventoryChoice v-if="flow.planning?.inventoryChoice" :value="flow.planning.inventoryChoice" />
   <form v-if="flow.status === 'NEEDS_INPUT' && latest && flow.missingFields?.length" class="production-card supplement" @submit.prevent="$emit('supplement', { ...inputs })">
     <p v-if="flow.dataNote">{{ flow.dataNote }}</p>
     <div v-for="field in flow.missingFields" :key="field.name" class="input-field" :class="{ 'input-field--schemes': field.name === 'schedulingMode' && flow.schemes?.length }">

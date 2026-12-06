@@ -84,7 +84,9 @@
 .connection-status.online i { background: var(--aw-success); }
 .icon-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 5px; border: 0; background: none; border-radius: var(--mes-radius-sm); color: var(--aw-muted) !important; }
 .icon-button:hover, .icon-button[aria-pressed=true] { background: var(--aw-hover); color: var(--aw-text) !important; }
-.chat-stage { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.chat-stage { position: relative; isolation: isolate; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.chat-stage > .workbench-welcome, .chat-stage > .composer-area, .chat-stage > .welcome-shortcuts { position: relative; z-index: 1; }
+.chat-stage.is-empty > .composer-area { background: transparent; }
 /* One composer stays mounted across the welcome/chat transition, preserving focus and IME. */
 .chat-stage.is-empty { display: grid; grid-template-rows: minmax(28px, 1fr) auto auto auto minmax(28px, 1.2fr); align-content: start; overflow-y: auto; overflow-x: hidden; }
 .is-empty .workbench-welcome { grid-row: 2; }
@@ -107,7 +109,7 @@
 .message-actions svg { width: 14px; height: 14px; }
 .message-actions button:hover { color: var(--aw-text); background: var(--aw-hover); }
 .workbench-welcome { text-align: center; padding-top: 0; padding-bottom: 0; }
-.welcome-emblem { display: grid; place-items: center; width: 68px; height: 62px; margin: 0 auto 13px; color: var(--mes-accent); }
+.welcome-emblem { display: grid; place-items: center; width: 200px; height: 100px; margin: 0 auto 13px; color: var(--mes-accent); }
 .welcome-emblem svg { width: 64px; height: 64px; }
 .welcome-eyebrow::before, .welcome-eyebrow::after { content: ""; width: 22px; height: 1px; background: var(--mes-active-line); }
 .welcome-eyebrow { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 11px; font-weight: 500; letter-spacing: 1.3px; color: var(--mes-accent); }
@@ -125,6 +127,33 @@
 .suggestion-copy strong { color: var(--mes-brand-deep); font-size: 15px; font-weight: 500; }
 .suggestion-copy small { color: var(--aw-muted); font-size: 12px; }
 .suggestions button > svg:last-child { margin-left: auto; width: 16px; height: 16px; color: var(--aw-subtle); }
+/* One-shot reveal borrows the reference's staged entrance without delaying input or data. */
+.welcome-eyebrow, .workbench-welcome h1, .workbench-welcome > p, .welcome-shortcuts {
+  animation: welcome-arrive 480ms var(--mes-ease) backwards;
+}
+.welcome-eyebrow { animation-delay: 60ms; }
+.workbench-welcome h1 { animation-delay: 100ms; }
+.workbench-welcome > p { animation-delay: 150ms; }
+.welcome-shortcuts { animation-delay: 200ms; }
+.suggestions button { position: relative; transform-origin: center bottom; transition: transform 240ms var(--mes-ease), box-shadow 240ms var(--mes-ease), border-color 180ms, background 180ms; }
+.suggestion-icon, .suggestions button > svg:last-child { transition: transform 240ms var(--mes-ease), color 180ms, background 180ms; }
+.suggestions button:focus-visible { background: var(--mes-accent-soft); border-color: var(--mes-active-line); }
+.suggestions button { isolation: isolate; animation: shortcut-unfold 420ms var(--mes-ease) backwards; animation-delay: var(--entry-delay, 0ms); }
+.suggestions button::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background: radial-gradient(220px circle at var(--spot-x,50%) var(--spot-y,50%), #87b5ff2e, transparent 70%); opacity: 0; transition: opacity 200ms; z-index: -1; }
+.suggestions button::after { content: ''; position: absolute; pointer-events: none; inset: 0; border-radius: inherit; background: linear-gradient(110deg, transparent 25%, #ffffffa6 45%, transparent 65%); background-size: 250% 100%; opacity: 0; transition: opacity .25s; z-index: -1; }
+.suggestions button:hover::before, .suggestions button:hover::after { opacity: 1; }
+.suggestions button:hover::after { animation: card-reflection .8s ease-out both; }
+.suggestion-icon .visual-surface { width: 46px; height: 46px; }
+.suggestion-icon .visual-fallback svg { width: 20px; height: 20px; }
+@keyframes shortcut-unfold { from { opacity:0; transform: perspective(800px) rotateX(8deg) translateY(10px); } }
+@keyframes card-reflection { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (hover: hover) and (pointer: fine) {
+  .suggestions button:hover { transform: perspective(750px) translateY(-3px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg)); box-shadow: 0 10px 24px -14px #29437345; background: #fbfcff; }
+  .suggestions button:hover .suggestion-icon { transform: translateY(-2px) rotate(-5deg); background: var(--mes-bg-selected); }
+  .suggestions button:hover > svg:last-child { transform: translate(2px, -2px); color: var(--mes-accent); }
+  .suggestions button:active { transform: translateY(0); box-shadow: none; }
+}
+@keyframes welcome-arrive { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
 .composer-area { flex-shrink: 0; padding-top: 16px; padding-bottom: 22px; background: var(--aw-bg); }
 .connection-notice { display: flex; gap: 12px; align-items: center; justify-content: space-between; color: var(--aw-warning); font-size: 13px; margin: 0 0 10px; }
 .attachment-input { display: none; }
@@ -174,4 +203,16 @@
 @media (hover: none) { .message-actions { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .agent-workbench :deep(*), .agent-workbench * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  .suggestions button, .suggestion-icon, .suggestions button > svg:last-child { transform: none !important; }
 }
+
+/* Short, non-blocking reveals only on actual result elements being mounted. */
+.agent-workbench .production-card, .agent-workbench .analysis-visuals, .agent-workbench .answer-chart {
+  animation: evidence-unfold 360ms cubic-bezier(.2,.75,.2,1) backwards;
+}
+.agent-workbench .analysis-metrics > div:nth-child(2) { animation-delay: 45ms; }
+.agent-workbench .analysis-metrics > div:nth-child(3) { animation-delay: 90ms; }
+.agent-workbench .analysis-metrics > div { animation: evidence-unfold 360ms ease-out backwards; }
+@keyframes evidence-unfold { from { opacity:.2; transform:translateY(8px); clip-path:inset(0 0 14% 0); } to { opacity:1;transform:none;clip-path:inset(0); } }
+html[data-mes-hidden] .agent-workbench *, html[data-mes-hidden] .agent-workbench *::before, html[data-mes-hidden] .agent-workbench *::after { animation-play-state:paused!important; }
+@media(prefers-reduced-motion:reduce) { .agent-workbench *, .agent-workbench *::before, .agent-workbench *::after { animation:none!important; } }

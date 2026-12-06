@@ -31,4 +31,8 @@ class CrossOrderRiskAnalysisTest {
         assertEquals("UNKNOWN",CrossOrderRiskAnalysis.summarize(List.of(order),List.of(),List.of(),LocalDate.now()).get(0).get("risk_status"));
         assertEquals("UNKNOWN",CrossOrderRiskAnalysis.summarize(List.of(noDate),List.of(line),List.of(),LocalDate.now()).get(0).get("risk_status"));
     }
+    @Test void voidedOrdersDoNotBecomeOverdueEvenWhenTheirLinesAreMissing() {
+        var voided=new HashMap<>(order);voided.put("status","REJECTED");
+        assertEquals("EXCLUDED",CrossOrderRiskAnalysis.summarize(List.of(voided),List.of(),List.of(),LocalDate.of(2026,11,15)).get(0).get("risk_status"));
+    }
 }

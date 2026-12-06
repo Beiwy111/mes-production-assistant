@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Database, Download, FileSearch, Files, FileText, ListTree, Network, RotateCw, Search, Trash2, X } from 'lucide-vue-next'
 import FileUploadZone from './FileUploadZone.vue'
 import DocumentTable from './DocumentTable.vue'
@@ -8,9 +8,10 @@ import ChunkExplorer from './ChunkExplorer.vue'
 import IngestionGraphPreview from './IngestionGraphPreview.vue'
 import { downloadSource, ingestionRequest, uploadFile, validateFile } from './ingestionApi'
 import { fileType, jobStates } from './documentPresentation'
+import { createCompletionTracker, pendingIngestion } from '../ingestionCompletion'
 
-const props = defineProps({ token:String, visible:Boolean })
-const emit = defineEmits(['graph'])
+const props = defineProps({ token:String, visible:Boolean, canIngest:{type:Boolean,default:true} })
+const emit = defineEmits(['graph','published','invalidated'])
 const jobs = ref([])
 const selected = ref('')
 const detail = ref(null)
@@ -26,7 +27,10 @@ const busy = ref(false)
 const uploading = ref(false)
 const uploads = ref([])
 const confirmation = ref(null)
-const scope = new AbortController()
+let scope = new AbortController()
+const completions = createCompletionTracker(event=>emit('published',event))
+const currentScope = request => request === scope && !request.signal.aborted && props.canIngest
+const documentHidden = () => typeof document !== 'undefined' && document.hidden
 let timer, listSerial = 0, detailSerial = 0, uploadSerial = 0
 const jobPath = id => '/jobs/' + encodeURIComponent(id)
 const shown = computed(() => {
@@ -41,14 +45,15 @@ const retryLabel = computed(() => job.value?.status === 'failed' ? '重试' : '�
 
 async function readDetail(id) {
   const serial = ++detailSerial
+  const request = scope, token = props.token
   detailError.value = ''
   loadingDetail.value = Boolean(id)
   if (!id) return
   try {
-    const data = await ingestionRequest(props.token, jobPath(id), 'GET', scope.signal)
-    if (serial === detailSerial && selected.value === id) detail.value = data
+    const data = await ingestionRequest(token, jobPath(id), 'GET', request.signal)
+    if (currentScope(request) && serial === detailSerial && selected.value === id) detail.value = data
   } catch (error) {
-    if (!scope.signal.aborted && serial === detailSerial) detailError.value = error.message
+    if (currentScope(request) && serial === detailSerial) detailError.value = error.message
   } finally {
     if (serial === detailSerial) loadingDetail.value = false
   }
@@ -75,51 +80,67 @@ watch([query,status], () => {
 async function refresh(onlyChanges = false) {
   clearTimeout(timer)
   const serial = ++listSerial
-  if (!props.visible || scope.signal.aborted) return
+  const request = scope, token = props.token
+  if (!props.canIngest || !token || documentHidden() || (!props.visible && !jobs.value.some(pendingIngestion)) || request.signal.aborted) return
   loading.value = true
   try {
-    const data = await ingestionRequest(props.token, '/jobs', 'GET', scope.signal)
-    if (serial !== listSerial) return
+    const data = await ingestionRequest(token, '/jobs', 'GET', request.signal)
+    if (!currentScope(request) || serial !== listSerial) return
+    if (!Array.isArray(data.jobs)) throw new Error('入库目录格式无效。')
+    completions.observe(data.jobs)
     jobs.value = data.jobs
     listError.value = ''
     setSelection(availableSelection())
     if (detail.value && detail.value.status !== summary.value?.status) detail.value = null
     const current = detail.value?.updatedAt && detail.value.updatedAt === summary.value?.updatedAt
-    if (!onlyChanges || !current || detailError.value) await readDetail(selected.value)
+    if (props.visible && (!onlyChanges || !current || detailError.value)) await readDetail(selected.value)
   } catch (error) {
-    if (!scope.signal.aborted && serial === listSerial) listError.value = error.message
+    if (currentScope(request) && serial === listSerial) listError.value = error.message
   } finally {
     if (serial === listSerial) {
       loading.value = false
-      if (props.visible && !scope.signal.aborted && jobs.value.some(row => ['queued','running'].includes(row.status)))
+      if (currentScope(request) && !documentHidden() && jobs.value.some(pendingIngestion))
         timer = setTimeout(() => refresh(true), 1600)
     }
   }
 }
-watch(() => props.visible, () => refresh(), { immediate:true })
+watch([() => props.token, () => props.canIngest], () => {
+  scope.abort();scope=new AbortController();clearTimeout(timer)
+  listSerial++;detailSerial++;completions.reset()
+  jobs.value=[];detail.value=null;selected.value='';uploads.value=[];confirmation.value=null
+  loading.value=false;loadingDetail.value=false;uploading.value=false;busy.value=false
+  listError.value='';detailError.value='';actionError.value=''
+  refresh()
+}, {immediate:true,flush:'sync'})
+watch(() => props.visible, () => refresh())
+function visibilityChanged() { if (documentHidden()) clearTimeout(timer); else refresh(true) }
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange',visibilityChanged)
 watch(() => job.value?.status, () => { confirmation.value = null })
-onBeforeUnmount(() => { scope.abort(); clearTimeout(timer); listSerial++; detailSerial++ })
+onBeforeUnmount(() => { scope.abort(); clearTimeout(timer); listSerial++; detailSerial++; if (typeof document !== 'undefined') document.removeEventListener('visibilitychange',visibilityChanged) })
 
 async function enqueue(files) {
-  if (uploading.value) return
+  if (uploading.value || !props.canIngest || !props.token) return
+  const request = scope, token = props.token
   uploading.value = true
   try {
     for (const file of files) {
-      if (scope.signal.aborted) break
+      if (!currentScope(request)) break
       const item = { id:++uploadSerial, name:file.name, percent:0, error:validateFile(file) }
       uploads.value.push(item)
       const row = uploads.value.at(-1)
       if (row.error) continue
       try {
-        const data = await uploadFile(props.token, file, value => { row.percent = value }, scope.signal)
+        const data = await uploadFile(token, file, value => { if (currentScope(request)) row.percent = value }, request.signal)
+        if (!currentScope(request)) break
+        completions.observe([data],{submitted:true})
         uploads.value = uploads.value.filter(transfer => transfer.id !== row.id)
         query.value = ''; status.value = ''
         jobs.value = [data, ...jobs.value.filter(existing => existing.id !== data.id)]
         setSelection(data.id)
         await refresh()
-      } catch (error) { if (!scope.signal.aborted) row.error = error.message }
+      } catch (error) { if (currentScope(request)) row.error = error.message }
     }
-  } finally { uploading.value = false }
+  } finally { if (currentScope(request)) uploading.value = false }
 }
 function confirmAction(kind) {
   confirmation.value = { kind, id:job.value.id, status:job.value.status }
@@ -128,36 +149,46 @@ function confirmAction(kind) {
 async function performAction() {
   const request = confirmation.value
   if (!request || busy.value || request.id !== job.value?.id || request.status !== job.value.status) return
+  const operation = scope, token = props.token
+  if (!props.canIngest || !token) return
   busy.value = true
   confirmation.value = null
   try {
     const path = jobPath(request.id)
     if (request.kind === 'delete') {
-      await ingestionRequest(props.token, request.status === 'completed' ? path + '/document' : path, 'DELETE', scope.signal)
+      await ingestionRequest(token, request.status === 'completed' ? path + '/document' : path, 'DELETE', operation.signal)
+      if (!currentScope(operation)) return
+      completions.invalidate(request.id);emit('invalidated',{jobId:request.id})
       jobs.value = jobs.value.filter(row => row.id !== request.id)
       setSelection(availableSelection())
     } else {
-      const queued = await ingestionRequest(props.token, path + '/retry', 'POST', scope.signal)
+      const queued = await ingestionRequest(token, path + '/retry', 'POST', operation.signal)
+      if (!currentScope(operation)) return
+      completions.invalidate(request.id);emit('invalidated',{jobId:request.id})
+      await nextTick()
+      if (!currentScope(operation)) return
+      completions.observe([queued],{submitted:true})
       jobs.value = jobs.value.map(row => row.id === request.id ? queued : row)
       if (selected.value === request.id) { detail.value = queued; tab.value = 'pipeline' }
     }
     await refresh()
   } catch (error) {
-    if (!scope.signal.aborted) { await refresh(); actionError.value = error.message }
-  } finally { busy.value = false }
+    if (currentScope(operation)) { await refresh(); if (currentScope(operation)) actionError.value = error.message }
+  } finally { if (currentScope(operation)) busy.value = false }
 }
 async function download() {
   const { id, filename } = job.value
+  const request = scope, token = props.token
   actionError.value = ''
-  try { await downloadSource(props.token, id, filename, scope.signal) }
-  catch (error) { if (!scope.signal.aborted && selected.value === id) actionError.value = error.message }
+  try { await downloadSource(token, id, filename, request.signal) }
+  catch (error) { if (currentScope(request) && selected.value === id) actionError.value = error.message }
 }
 </script>
 
 <template>
   <div class="ingestion-frame"><div class="ingestion">
     <main class="documents">
-      <header class="workspace-heading"><div class="library"><Database :size="14"/>私有知识库</div><h2>资料入库</h2></header>
+      <header class="workspace-heading"><div class="library"><Database :size="14"/>我的私有知识库</div><h2>资料入库</h2><p>这里的资料归当前账号所有，可在主聊天中引用。</p></header>
       <FileUploadZone :uploading="uploading" @files="enqueue"/>
       <ul v-if="uploads.length" class="transfers" aria-label="上传进度"><li v-for="row in uploads" :key="row.id">
         <FileText :size="15"/><span>{{ row.name }}</span><strong :class="{ error:row.error }">{{ row.error || (row.percent === 100 ? '服务器接收中' : row.percent + '%') }}</strong>
