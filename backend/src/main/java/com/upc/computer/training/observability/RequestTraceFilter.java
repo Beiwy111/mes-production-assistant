@@ -36,7 +36,13 @@ public class RequestTraceFilter extends OncePerRequestFilter {
         finally{
             if(metrics!=null&&!request.isAsyncStarted()&&request.getAttribute("mes.metrics.recorded")==null){request.setAttribute("mes.metrics.recorded",true);Object business=request.getAttribute("mes.business.code");int code=failed?500:business instanceof Number n?n.intValue():response.getStatus();metrics.record(request.getRequestURI(),code,System.nanoTime()-(Long)request.getAttribute("mes.metrics.start"));}
             String path=request.getRequestURI().replaceAll("[\\r\\n\\t]","_");
-            LOG.info("http method={} path={} status={} elapsedMs={} instance={}",request.getMethod(),path.substring(0,Math.min(180,path.length())),failed?500:response.getStatus(),(System.nanoTime()-start)/1_000_000,instance);
+            Object outcome=request.getAttribute("mes.business.code");
+            int business=failed?500:outcome instanceof Number n?n.intValue():response.getStatus();
+            String dbId=response.getHeader("X-MES-DB-Server-Id");
+            LOG.info("http method={} path={} status={} elapsedMs={} instance={} businessCode={} dbServerId={} forcedPrimary={} atMs={}",
+                    request.getMethod(),path.substring(0,Math.min(180,path.length())),failed?500:response.getStatus(),
+                    (System.nanoTime()-start)/1_000_000,instance,business,dbId!=null&&dbId.matches("[0-9]{1,10}")?dbId:"-",
+                    "true".equals(request.getHeader("X-MES-Primary")),System.currentTimeMillis());
             if(previous==null)MDC.remove("traceId");else MDC.put("traceId",previous);
         }
     }

@@ -41,7 +41,8 @@ public class CoreBusinessIdentityAdvice extends RequestBodyAdviceAdapter {
             case "createOrder","auditOrder","recognizeOrderOcr","submitOrder","submitOrderToPlanner","deleteOrder" -> "order";
             case "createPlan","updatePlan","previewPlanAgent","agentCreatePlan","previewSmartPlans","generateSmartPlans","previewOrderPlanning","comparePlanSchemes","validateProductionPlan","saveProductionPlan","saveBatchProductionPlans","copyProductionPlan","loadManualPlanWizard","publishPlan","submitPlanToManager","deletePlan" -> "planner";
             case "agentBatchDispatch","previewSmartDispatch","confirmSmartDispatch","createWorkOrder","releaseWorkOrder","createDispatch","confirmReport","deleteWorkOrder","deleteDispatch","deleteReport" -> "manager";
-            case "acceptDispatch","startDispatch","pickMaterial","pickAllMaterials","submitReport","submitToInspection" -> "operator";
+            case "acceptDispatch","startDispatch","pickMaterial","pickAllMaterials","submitReport","submitToInspection",
+                    "stopProduction","resumeProduction" -> "operator";
             case "submitInspection","generateQualityReport","scrapDefect","reworkDefect","deleteInspection","deleteDefect" -> "quality";
             case "confirmInbound","issueMaterial","shipDelivery","receivePurchase","deleteInboundTask","deleteIssueTask","deleteDelivery" -> "warehouse";
             case "createPurchaseOrder","deletePurchaseOrder" -> "purchase";
@@ -52,6 +53,7 @@ public class CoreBusinessIdentityAdvice extends RequestBodyAdviceAdapter {
         };
         boolean shared=Set.of("listPickTasks","listPlanSchedules","listPlanHistory","qualityReportDetail","createAlarm").contains(action==null?"":action)
                 &&Set.of("planner","manager","operator","quality","warehouse","device").contains(role);
+        if ("productionTimeDetail".equals(action) && Set.of("operator","manager").contains(role)) return;
         if(!role.equals(owner)&&!shared) throw new BusinessException(403,"当前登录角色无权执行该业务动作");
     }
 }

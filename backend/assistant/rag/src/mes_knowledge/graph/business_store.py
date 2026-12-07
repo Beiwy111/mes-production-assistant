@@ -1,39 +1,55 @@
+from collections import defaultdict
+
 from .store import GraphStore
 from .business import EDGE_FIELDS, NODE_FIELDS
 
 
 class BusinessGraphStore(GraphStore):
-    def write_business(self, generation, order, data, domain):
-        if domain not in {'business_demo', 'business_reference'}:
-            raise ValueError('Business domain required')
+    def ensure_business_schema(self):
         with self.driver.session(database='neo4j') as session:
             session.run('CREATE CONSTRAINT mes_graph_key IF NOT EXISTS FOR (n:GraphNode) REQUIRE n.key IS UNIQUE').consume()
             session.run('CREATE CONSTRAINT mes_graph_release IF NOT EXISTS FOR (n:GraphRelease) REQUIRE n.id IS UNIQUE').consume()
-            with session.begin_transaction(timeout=20) as tx:
-                tx.run('CREATE (:GraphRelease {id:$g, scope_order_id:$order, domain:$domain, status:"BUILDING"})',
-                       g=generation, order=order, domain=domain).consume()
-                for node in data['nodes']:
-                    if node['kind'] not in NODE_FIELDS:
-                        raise ValueError('Unsupported node')
-                    props = {k:str(v) for k,v in node['properties'].items()}
-                    tx.run('CREATE (n:GraphNode:BusinessNode:'+node['kind']+' {key:$key, graph_release:$g, '
-                           'scope_order_id:$order, domain:$domain, source_id:$source_id, source_table:$source_table, '
-                           'id:$id, kind:$kind}) SET n += $props',
-                           key=generation+':'+order+':'+node['id'], g=generation, order=order, domain=domain,
-                           source_id=node['source_id'], source_table=node['source_table'], id=node['id'],
-                           kind=node['kind'], props=props).consume()
-                for edge in data['edges']:
-                    if edge['type'] not in EDGE_FIELDS:
-                        raise ValueError('Unsupported relation')
-                    tx.run('MATCH (s:BusinessNode {key:$s,scope_order_id:$order,domain:$domain}), '
-                           '(t:BusinessNode {key:$t,scope_order_id:$order,domain:$domain}) '
-                           'CREATE (s)-[e:'+edge['type']+' {graph_release:$g,scope_order_id:$order,domain:$domain, '
-                           'id:$id,source_table:$source_table,source_id:$source_id,reliability:"CONFIRMED"}]->(t)',
-                           s=generation+':'+order+':'+edge['source'], t=generation+':'+order+':'+edge['target'],
-                           g=generation, order=order, domain=domain, id=edge['id'],
-                           source_table=edge['source_table'],source_id=edge['source_id']).consume()
-                tx.run('MATCH (g:GraphRelease {id:$g}) SET g.status="READY"',g=generation).consume()
-                tx.commit()
+
+    def write_business(self, generation, order, data, domain):
+        self.ensure_business_schema()
+        with self.driver.session(database='neo4j') as session, session.begin_transaction(timeout=20) as tx:
+            self.write_generation(tx, generation, order, data, domain)
+            tx.commit()
+
+    @staticmethod
+    def write_generation(tx, generation, order, data, domain):
+        if domain not in {'business_demo', 'business_reference'}:
+            raise ValueError('Business domain required')
+        params = dict(g=generation, order=order, domain=domain)
+        tx.run('CREATE (:GraphRelease {id:$g,scope_order_id:$order,domain:$domain,status:"BUILDING"})', **params).consume()
+        by_kind, by_relation = defaultdict(list), defaultdict(list)
+        prefix = generation + ':' + order + ':'
+        for node in data['nodes']:
+            kind = node['kind']
+            if kind not in NODE_FIELDS:
+                raise ValueError('Unsupported node')
+            by_kind[kind].append(dict(key=prefix+node['id'], id=node['id'], table=node['source_table'],
+                                      pk=node['source_id'], props={k:str(v) for k,v in node['properties'].items()}))
+        for kind, rows in by_kind.items():
+            tx.run('UNWIND $rows AS r CREATE (n:GraphNode:BusinessNode:'+kind+
+                   ' {key:r.key,graph_release:$g,scope_order_id:$order,domain:$domain,source_id:r.pk,'
+                   'source_table:r.table,id:r.id,kind:$kind}) SET n += r.props',
+                   **params, kind=kind, rows=rows).consume()
+        for edge in data['edges']:
+            kind = edge['type']
+            if kind not in EDGE_FIELDS:
+                raise ValueError('Unsupported relation')
+            by_relation[kind].append(dict(source=prefix+edge['source'], target=prefix+edge['target'],
+                                          id=edge['id'], table=edge['source_table'], pk=edge['source_id']))
+        for kind, rows in by_relation.items():
+            count = tx.run('UNWIND $rows AS r MATCH (s:GraphNode:BusinessNode {key:r.source}),'
+                           '(t:GraphNode:BusinessNode {key:r.target}) CREATE (s)-[e:'+kind+
+                           ' {graph_release:$g,scope_order_id:$order,domain:$domain,id:r.id,'
+                           'source_table:r.table,source_id:r.pk,reliability:"CONFIRMED"}]->(t) RETURN count(e) AS n',
+                           **params, rows=rows).single(strict=True)['n']
+            if count != len(rows):
+                raise ValueError('Relationship source is missing')
+        tx.run('MATCH (g:GraphRelease {id:$g}) SET g.status="READY"', g=generation).consume()
 
     def business_counts(self, generation, order, domain):
         nodes=self._read('MATCH (n:BusinessNode {graph_release:$g,scope_order_id:$order,domain:$domain}) RETURN count(n) AS n',

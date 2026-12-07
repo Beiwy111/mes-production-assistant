@@ -9,6 +9,8 @@ import java.util.Map;
 
 @Mapper
 public interface NonconformingProductMapper {
+    @Select("SELECT * FROM nonconforming_product WHERE nonconforming_id=#{id} FOR UPDATE")
+    NonconformingProduct lockById(Long id);
 
     @Select("SELECT nonconforming_id, nonconforming_no, inspection_id, work_order_id, work_report_id, material_id, batch_no, defect_type, defect_description, quantity, severity, handle_method, handle_status, registered_by, registered_at, handled_by, handled_at, remark, created_at, updated_at FROM nonconforming_product ORDER BY created_at DESC, nonconforming_id DESC")
     ArrayList<NonconformingProduct> nonconformingList();
@@ -26,7 +28,7 @@ public interface NonconformingProductMapper {
     @Delete("DELETE FROM nonconforming_product WHERE nonconforming_id = #{nonconformingId}")
     void deleteNonconforming(Long nonconformingId);
 
-    @Select("""
+    String NONCONFORMING_VIEW = """
         SELECT
           np.nonconforming_id   AS nonconformingId,
           np.nonconforming_no   AS nonconformingNo,
@@ -49,9 +51,16 @@ public interface NonconformingProductMapper {
         LEFT JOIN quality_inspection qi ON qi.inspection_id = np.inspection_id
         LEFT JOIN work_order wo         ON wo.work_order_id = np.work_order_id
         LEFT JOIN material m            ON m.material_id = np.material_id
-        ORDER BY np.created_at DESC
-        """)
+        """;
+
+    @Select(NONCONFORMING_VIEW + "ORDER BY np.created_at DESC")
     List<Map<String, Object>> listNonconformingViews();
+
+    @Select(NONCONFORMING_VIEW + """
+            WHERE qi.inspection_category=#{category} AND np.handle_status IN ('DONE','COMPLETED')
+            ORDER BY np.created_at DESC, np.nonconforming_id DESC
+            """)
+    List<Map<String, Object>> listCompletedNonconformingViews(@Param("category") String category);
 
     @Select("SELECT nonconforming_id, nonconforming_no, inspection_id, work_order_id, material_id, batch_no, defect_type, defect_description, quantity, severity, handle_method, handle_status, remark, registered_at, handled_at, created_at, updated_at FROM nonconforming_product WHERE inspection_id = #{inspectionId}")
     List<NonconformingProduct> listByInspectionId(Long inspectionId);

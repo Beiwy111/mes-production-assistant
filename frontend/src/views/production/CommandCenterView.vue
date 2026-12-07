@@ -66,6 +66,12 @@
           <div class="cc-production-caption">当前派工批次进度 <span>{{ productionSummary.activeWorkshops||0 }} / {{ workshops.length }} 车间运行</span></div>
           <div class="cc-stage-grid"><button v-for="(stage,index) in stages" :key="stage.key" class="cc-stage" @click="selectStage(stage)"><span class="cc-stage__number">{{ String(index+1).padStart(2,'0') }}</span><div><span>{{ stage.name }}</span><i><b :style="{width:stage.progress+'%'}" :class="{'warning':stage.fault}"/></i></div><strong>{{ stage.progress }}<small>%</small></strong></button></div>
           <p v-if="!stages.length" class="cc-empty">等待生产车间快照</p>
+          <dl class="cc-handoffs" aria-label="今日业务交接单据">
+            <div v-for="metric in handoffMetrics" :key="metric.key">
+              <dt>{{ metric.label }}</dt>
+              <dd :data-handoff="metric.key">{{ data?.todayHandoffs?.[metric.key] ?? '—' }}<small>{{ metric.unit }}</small></dd>
+            </div>
+          </dl>
         </section>
 
         <section class="cc-panel cc-trend-panel"><div class="cc-panel__heading"><i class="cc-heading-orb"/><h2>订单需求趋势</h2><small>Demand / last 6 months</small><span class="cc-panel-dots">•••</span></div><div class="cc-trend-chart"><CommandChart v-if="data" :option="trendOption"/><span v-else class="cc-empty">等待业务数据</span></div></section>
@@ -98,6 +104,12 @@ import { selectedOrders, summarizeStages, workshopSelectionDetails } from '@/com
 import { useCommandCenter } from '@/composables/useCommandCenter'
 
 const {data,loading,error,lastUpdated,now,refresh}=useCommandCenter()
+const handoffMetrics = [
+  { key: 'dispatched', label: '今日派工', unit: '单' },
+  { key: 'reported', label: '今日报工', unit: '单' },
+  { key: 'qualified', label: '今日质检合格', unit: '单' },
+  { key: 'received', label: '今日成品入库', unit: '笔' }
+]
 const artboard=ref(null),scene=ref(null),artboardScale=ref(1),paused=ref(false)
 let resizeObserver
 const screen=ref(null),mode=ref('globe'),selectedCode=ref(''),workshopSelection=ref(null),fullscreen=ref(false)

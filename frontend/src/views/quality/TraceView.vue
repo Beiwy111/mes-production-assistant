@@ -7,6 +7,7 @@
       </el-input>
       <el-button type="primary" :loading="searching" @click="doSearch">追溯</el-button>
       <el-button @click="reset">重置</el-button>
+      <el-button @click="openExceptions()">异常联查</el-button>
     </div>
 
     <div v-if="!searched" class="trace-empty">
@@ -38,7 +39,7 @@
           </el-table-column>
           <el-table-column prop="workOrderNo" label="工单" width="120" show-overflow-tooltip />
           <el-table-column prop="batchNo" label="批次" width="130" show-overflow-tooltip />
-          <el-table-column prop="sampleQuantity" label="送检" width="60" align="center" />
+          <el-table-column prop="sampleQuantity" label="抽检" width="60" align="center" />
           <el-table-column label="不良" width="60" align="center">
             <template #default="{ row }">
               <span :style="row.unqualifiedQuantity>0?'color:#f56c6c;font-weight:700':''">{{ row.unqualifiedQuantity||0 }}</span>
@@ -67,8 +68,10 @@
                 <el-descriptions-item label="工单">{{ selected.workOrderNo||'-' }}</el-descriptions-item>
                 <el-descriptions-item label="物料">{{ selected.materialName||'-' }}</el-descriptions-item>
                 <el-descriptions-item label="批次">{{ selected.batchNo }}</el-descriptions-item>
-                <el-descriptions-item label="送检数">{{ selected.sampleQuantity }}</el-descriptions-item>
+                <el-descriptions-item label="送检批量">{{ selected.lotQuantity ?? '未记录' }}</el-descriptions-item>
+                <el-descriptions-item label="登记抽检数">{{ selected.sampleQuantity }}</el-descriptions-item>
               </el-descriptions>
+              <el-button link type="primary" @click="openExceptions(selected.inspectionId)">查看历次检验与返修</el-button>
             </div>
           </el-timeline-item>
 
@@ -130,6 +133,7 @@
         </div>
       </div>
     </div>
+    <QualityExceptions v-if="exceptionsOpen" :category="routeCategory" :initial-id="initialId" @close="exceptionsOpen=false" />
   </div>
 </template>
 
@@ -138,10 +142,13 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import StatusBadge from '@/components/mes/StatusBadge.vue'
+import QualityExceptions from '@/components/quality/QualityExceptions.vue'
 import { fetchInspectionViews, fetchInspectionDetail, fetchInspectionItems } from '@/api/quality'
 
 const route = useRoute()
 const routeCategory = computed(() => route.meta?.category || '')
+const exceptionsOpen=ref(false), initialId=ref(null)
+function openExceptions(id){ initialId.value=id==null?null:Number(id);exceptionsOpen.value=true }
 
 const allList = ref([])
 const results = ref([])
@@ -197,10 +204,12 @@ async function doSearch() {
 
 async function onSelect(row) {
   selected.value = row; traceItems.value = []; ncList.value = []
+  if(!row)return
   const [d,it] = await Promise.all([
     fetchInspectionDetail(row.inspectionId).catch(()=>null),
     fetchInspectionItems(row.inspectionId).catch(()=>null)
   ])
+  if(selected.value?.inspectionId!==row.inspectionId)return
   if (d) ncList.value = (d.data??d).nonconformingList || []
   if (it) traceItems.value = it.data ?? it
 }
@@ -213,6 +222,7 @@ function reset() {
 onMounted(loadAll)
 
 watch(routeCategory, () => {
+  exceptionsOpen.value=false
   reset()
   loadAll()
 })

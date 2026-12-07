@@ -82,7 +82,7 @@
     >
       <el-table :data="putawayLines" border stripe>
         <el-table-column prop="materialName" label="物料" min-width="140" />
-        <el-table-column prop="quantity" label="数量" width="90" align="right" />
+        <el-table-column prop="quantity" label="待入库量" width="96" align="right" />
         <el-table-column label="存放库位" min-width="280">
           <template #default="{ row }">
             <LocationSlotPicker
@@ -156,6 +156,7 @@ function openPutaway(order) {
   currentOrder.value = order
   putawayLines.value = (order.items || []).map(item => ({
     materialId: item.materialId,
+    purchaseOrderItemId: item.purchaseOrderItemId,
     materialName: item.materialName,
     quantity: item.quantity,
     zoneCode: item.zoneCode || 'RM-WH',
@@ -177,6 +178,7 @@ async function submitPutaway() {
       purchaseOrderId: currentOrder.value.purchaseOrderId,
       assignments: putawayLines.value.map(line => ({
         materialId: line.materialId,
+        purchaseOrderItemId: line.purchaseOrderItemId,
         slotCode: line.slotCode
       }))
     })

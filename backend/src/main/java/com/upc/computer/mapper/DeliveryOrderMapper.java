@@ -9,6 +9,8 @@ import java.time.LocalDateTime;
 
 @Mapper
 public interface DeliveryOrderMapper {
+    @Select("SELECT * FROM delivery_order WHERE delivery_no=#{no} FOR UPDATE")
+    DeliveryOrder lockShipmentByNo(String no);
 
     // 查询所有发货单
     @Select("SELECT delivery_id, delivery_no, order_id, work_order_id, customer_name, material_id, batch_no, delivery_quantity, delivery_date, logistics_company, logistics_no, receiver_name, receiver_phone, receiver_address, delivery_status, shipped_by, remark, created_at, updated_at FROM delivery_order ORDER BY created_at DESC, delivery_id DESC")

@@ -147,16 +147,26 @@ public class QualityController {
     }
 
     @PostMapping("/inspection/recheckPass")
+    @Transactional
     public Result<QualityInspection> recheckPass(@RequestBody QualityActionRequest req) {
         validate(req.getInspectionId(), "inspectionId");
+        if((req.getUnqualifiedQuantity()!=null && req.getUnqualifiedQuantity()!=0) ||
+                (req.getQualifiedQuantity()!=null && req.getSampleQuantity()!=null && !req.getQualifiedQuantity().equals(req.getSampleQuantity())))
+            throw new com.upc.computer.common.BusinessException(400,"请核对本轮抽检结果，有不合格样本应提交复检不通过");
+        if(req.getSampleQuantity()!=null) qualityService.updateSampling(req.getInspectionId(),req.getSampleQuantity(),req.getSampleQuantity(),0,req.getOperator());
         return Result.success("复检通过", qualityService.recheckPass(
                 req.getInspectionId(), req.getRemark(), req.getOperator()));
     }
 
     @PostMapping("/inspection/recheckFail")
+    @Transactional
     public Result<QualityInspection> recheckFail(@RequestBody QualityActionRequest req) {
         validate(req.getInspectionId(), "inspectionId");
         BigDecimal qty = req.getDefectQuantity() != null ? req.getDefectQuantity() : BigDecimal.ONE;
+        if(qty.signum()<=0 || qty.stripTrailingZeros().scale()>0 || qty.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE))>0)
+            throw new com.upc.computer.common.BusinessException(400,"请输入本轮不合格件数");
+        if(req.getSampleQuantity()!=null) qualityService.updateSampling(req.getInspectionId(),req.getSampleQuantity(),
+                req.getSampleQuantity()-qty.intValueExact(),qty.intValueExact(),req.getOperator());
         return Result.success("复检不通过", qualityService.recheckFail(
                 req.getInspectionId(), req.getDefectType(), req.getDefectReason(),
                 qty, req.getSeverity(), req.getRemark(), req.getOperator()));

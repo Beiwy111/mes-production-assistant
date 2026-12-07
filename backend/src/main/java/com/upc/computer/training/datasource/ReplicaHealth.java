@@ -9,10 +9,28 @@ public class ReplicaHealth implements BooleanSupplier {
     public boolean getAsBoolean(){
         var attributes=org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
         if(attributes instanceof org.springframework.web.context.request.ServletRequestAttributes request&&"true".equals(request.getRequest().getHeader("X-MES-Primary")))return false;
-        // A fresh fence for each historical request avoids serving a just-stopped SQL thread.
-        boolean requestHealthy;
-        try{String gtid=primary.queryForObject("SELECT @@GLOBAL.gtid_executed",String.class);Integer result=replica.queryForObject("SELECT WAIT_FOR_EXECUTED_GTID_SET(?,0)",Integer.class,gtid);requestHealthy=result!=null&&result==0;}
-        catch(Exception unavailable){requestHealthy=false;}healthy=requestHealthy;checked=System.currentTimeMillis();return requestHealthy;
+        return inspect().caughtUp();
+    }
+    public record Observation(String state,long checkedAt) {
+        public boolean caughtUp(){return "HEALTHY".equals(state);}
+    }
+
+    /** The monitor and the router use the same non-waiting GTID fence. */
+    public Observation inspect(){
+        String required;
+        try { required=primary.queryForObject("SELECT @@GLOBAL.gtid_executed",String.class); }
+        catch (org.springframework.dao.DataAccessException unavailable) { return observed("SOURCE_UNKNOWN"); }
+        if(required==null || required.isBlank())return observed("GTID_UNKNOWN");
+        try {
+            Integer covered=replica.queryForObject("SELECT GTID_SUBSET(?, @@GLOBAL.gtid_executed)",Integer.class,required);
+            return observed(Integer.valueOf(1).equals(covered)?"HEALTHY":Integer.valueOf(0).equals(covered)?"LAGGING":"GTID_UNKNOWN");
+        }
+        catch (org.springframework.dao.DataAccessResourceFailureException unreachable) { return observed("UNREACHABLE"); }
+        catch (org.springframework.dao.DataAccessException failure) { return observed("PROBE_ERROR"); }
+    }
+    private Observation observed(String state){
+        var observation=new Observation(state,System.currentTimeMillis());
+        healthy=observation.caughtUp();checked=observation.checkedAt();return observation;
     }
     public boolean lastHealthy(){return healthy;}public long checkedAt(){return checked;}
 }

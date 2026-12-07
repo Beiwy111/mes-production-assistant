@@ -30,6 +30,14 @@
 .cc-region-panel{left:568px;top:130px;width:480px;height:360px}
 .cc-equipment-panel{left:58px;top:520px;height:326px}
 .cc-production-panel{left:568px;top:520px;width:480px;height:326px}
+.cc-production-panel .cc-panel__heading{height:48px}
+.cc-production-panel .cc-production-caption{padding:2px 24px 6px}
+.cc-production-panel .cc-stage-grid{gap:5px 22px;padding:2px 24px 7px}
+.cc-production-panel .cc-stage{height:34px}
+.cc-handoffs{position:absolute;bottom:12px;left:24px;right:24px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0;padding-top:8px;border-top:1px solid #819aac40}
+.cc-handoffs dt{font-size:13px;color:#b9cfdf}
+.cc-handoffs dd{margin:2px 0 0;font:600 18px var(--cc-font-number);color:#edf6fc}
+.cc-handoffs small{margin-left:4px;font:500 12px var(--cc-font-ui);color:#b9cfdf}
 .cc-trend-panel{left:58px;top:880px;height:286px}
 .cc-order-panel{left:568px;top:880px;width:480px;height:286px}
 .cc-panel__heading{height:58px;display:flex;align-items:center;gap:12px;padding:0 22px;white-space:nowrap;position:relative;z-index:2}

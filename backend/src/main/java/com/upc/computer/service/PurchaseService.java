@@ -38,6 +38,7 @@ public interface PurchaseService {
     void confirmArrival(Long purchaseOrderId);
 
     void confirmArrivalWithSlots(Long purchaseOrderId, List<Map<String, Object>> assignments);
+    void confirmArrivalWithSlots(Long purchaseOrderId, List<Map<String, Object>> assignments, Long handlerId);
 
     void revokePurchaseOrder(Long purchaseOrderId);
 

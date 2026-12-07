@@ -37,14 +37,15 @@
         <el-table-column prop="equipment" label="设备" min-width="120" show-overflow-tooltip />
         <el-table-column prop="planQty" label="计划" width="72" align="center" />
         <el-table-column prop="status" label="状态" width="90">
-          <template #default="{ row }"><StatusBadge :status="row.status" /></template>
+          <template #default="{ row }"><StatusBadge :status="row.productionPaused && row.status==='生产中'?'停工中':row.status" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="操作" width="244" fixed="right">
           <template #default="{ row }">
             <el-button v-if="row.status === '已分配'" link type="primary" @click="selectAndAccept(row)">接收</el-button>
             <el-button v-if="row.status === '已接收'" link type="warning" @click="openPick(row)">仓库领料</el-button>
             <el-button v-if="row.status === '已接收'" link type="success" @click="selectAndStart(row)">开始生产</el-button>
-            <el-button v-if="DISPATCH_REPORTABLE.includes(row.status)" link type="primary" @click="$router.push(reportPath)">去报工</el-button>
+            <el-button v-if="DISPATCH_REPORTABLE.includes(row.status)" link type="primary" @click="openReport(row)">去报工</el-button>
+            <el-button link type="primary" @click="timeNo=row.id">停复工记录</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -53,9 +54,12 @@
       <el-button v-if="selected?.status === '已分配'" type="primary" size="small" @click="accept">接收派工</el-button>
       <el-button v-if="selected?.status === '已接收'" type="warning" size="small" plain @click="openPick(selected)">仓库领料</el-button>
       <el-button v-if="selected?.status === '已接收'" type="success" size="small" @click="start">开始生产</el-button>
-      <el-button v-if="selected && DISPATCH_REPORTABLE.includes(selected.status)" type="primary" size="small" @click="$router.push(reportPath)">提交报工</el-button>
+      <el-button v-if="selected && DISPATCH_REPORTABLE.includes(selected.status)" type="primary" size="small" @click="openReport(selected)">提交报工</el-button>
     </template>
   </MesPageShell>
+  <el-dialog :model-value="!!timeNo" :title="'生产记录 · '+timeNo" width="min(960px,95vw)" @close="timeNo=''">
+    <ProductionTimePanel v-if="timeNo" :dispatch-no="timeNo" @changed="refreshTime" />
+  </el-dialog>
 
   <el-dialog
     v-model="pickVisible"
@@ -119,6 +123,9 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import ProductionTimePanel from '@/components/production/ProductionTimePanel.vue'
+import { OPERATOR_PROCESS_STATIONS, dispatchMatchesStage } from '@/config/operatorProcessStations'
 import { ElMessage } from 'element-plus'
 import { useMesStore } from '@/stores/mes'
 import { useUserStore } from '@/stores/user'
@@ -132,6 +139,12 @@ import StatusBadge from '@/components/mes/StatusBadge.vue'
 const mes = useMesStore()
 const userStore = useUserStore()
 const { operatorUsername, binding, reportPath, isAdminDemo } = useOperatorIdentity()
+const router=useRouter(), timeNo=ref('')
+function refreshTime(){ mes.hydrateForPage({force:true}).catch(e=>ElMessage.warning(e.message)) }
+function openReport(row) {
+  const station=OPERATOR_PROCESS_STATIONS.find(s=>dispatchMatchesStage(row,s))
+  router.push({path:reportPath.value,query:{stage:station?.id,dispatch:row.id}})
+}
 const myList = computed(() => mes.myDispatches(operatorUsername.value))
 const { selected, onRowClick } = useMesFilter(myList, ['id'])
 const rows = computed(() => detailRows(selected.value, [

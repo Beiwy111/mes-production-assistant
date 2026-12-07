@@ -39,6 +39,9 @@ class InspectionRoundHistoryTest {
     @BeforeEach
     void setup() {
         inspection.setInspectionId(11L);
+        inspection.setSampleQuantity(java.math.BigDecimal.TEN);
+        inspection.setQualifiedQuantity(java.math.BigDecimal.ZERO);
+        inspection.setUnqualifiedQuantity(java.math.BigDecimal.ZERO);
         inspection.setInspectionStatus("PENDING");
         inspection.setInspectionResult("PENDING");
         inspection.setInspectionType("FINAL");

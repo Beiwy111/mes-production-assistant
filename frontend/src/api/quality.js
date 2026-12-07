@@ -1,5 +1,13 @@
 import request from '@/utils/request'
 
+export function fetchQualityHistoryCatalog(category) {
+  return request.get('/quality/reports/history/catalog', { params: { category } })
+}
+
+export function fetchHistoricalInspection(category, inspectionId) {
+  return request.get('/quality/reports/history/inspection', { params: { category, inspectionId } })
+}
+
 // ─── 查询视图 ───────────────────────────────────────────────
 export function fetchInspectionViews() {
   return request.get('/quality/inspection/views')

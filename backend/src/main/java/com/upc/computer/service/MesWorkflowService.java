@@ -26,6 +26,11 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Service
 public class MesWorkflowService {
+    @Autowired(required=false)
+    private DispatchExceptionAudit supervisorDispatchAudit;
+    @Autowired private OperatorProductionTime productionTime;
+    @Autowired private QualityTraceEvidence qualityTraceEvidence;
+    @Autowired private WarehouseReconciliation warehouseReconciliation;
 
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter YM_FMT = DateTimeFormatter.ofPattern("yyyyMM");
@@ -127,10 +132,12 @@ public class MesWorkflowService {
     public Object execute(MesActionRequest req) {
         if (transactionManager == null) return executeOnce(req); // Explicitly constructed test fixtures own their transaction.
         var tx = new TransactionTemplate(transactionManager);
+        if(req!=null && ("confirmInbound".equals(req.getAction()) || "receivePurchase".equals(req.getAction())))
+            tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         boolean inherited = TransactionSynchronizationManager.isActualTransactionActive();
         boolean retryable = durableRuntimeEnabled && !inherited && req != null && req.getAction()!=null && Set.of(
                 "acceptDispatch","startDispatch","createDispatch","confirmSmartDispatch","agentBatchDispatch",
-                "submitReport","submitToInspection","confirmInbound","pickMaterial","pickAllMaterials").contains(req.getAction());
+                "submitReport","submitToInspection","confirmInbound","pickMaterial","pickAllMaterials","stopProduction","resumeProduction").contains(req.getAction());
         for (int attempt=0;;attempt++) {
             try { return tx.execute(status -> executeOnce(req)); }
             catch (CoreRuntimeVersionConflict | PessimisticLockingFailureException conflict) {
@@ -185,6 +192,8 @@ public class MesWorkflowService {
             case "createDispatch" -> createDispatch(payload, operator, roleKey);
             case "acceptDispatch" -> acceptDispatch(payload, operator, roleKey);
             case "startDispatch" -> startDispatch(payload, operator, roleKey);
+            case "productionTimeDetail" -> productionTimeDetail(payload,operator,roleKey);
+            case "stopProduction","resumeProduction" -> changeProduction(payload,operator,roleKey,"stopProduction".equals(req.getAction()));
             case "listPickTasks" -> listPickTasks(payload);
             case "pickMaterial" -> pickMaterial(payload, operator, roleKey);
             case "pickAllMaterials" -> pickAllMaterials(payload, operator, roleKey);
@@ -227,7 +236,7 @@ public class MesWorkflowService {
             case "deleteIssueTask" -> deleteIssueTask(payload, operator, roleKey);
             default -> throw new BusinessException("未知动作: " + req.getAction());
         };
-        if(!referencePreview)mesSnapshotService.invalidateSnapshotCache();
+        if(!referencePreview && !"productionTimeDetail".equals(req.getAction()))mesSnapshotService.invalidateSnapshotCache();
         return result;
         }
     }
@@ -238,36 +247,31 @@ public class MesWorkflowService {
      */
     @Transactional
     public void afterInspectionPassed(QualityInspection qi, String operator, String roleKey) {
-        if (qi == null || qi.getInspectionNo() == null) {
+        if (!qualityReleased(qi) || qi.getInspectionNo() == null) {
             return;
         }
         WorkOrder wo = qi.getWorkOrderId() != null
                 ? workOrderMapper.getWorkOrderById(qi.getWorkOrderId()) : null;
-        if (!isFinishedProductInspection(qi, wo)) {
+        boolean finishedProduct = isFinishedProductInspection(qi, wo);
+        if (wo != null && qi.getWorkReportId() != null
+                && (!finishedProduct || "RECHECK".equals(qi.getInspectionType()))
+                && finishPassedRepair(qi, wo, mesRuntimeStore.loadReadOnly())) {
+            mesSnapshotService.invalidateSnapshotCache();
+            return;
+        }
+        if (!finishedProduct) {
             return;
         }
 
         MesRuntimeState runtime = mesRuntimeStore.load();
         Map<String, Object> inspExtra = runtime.getExtras()
                 .getOrDefault("inspection:" + qi.getInspectionNo(), Map.of());
-        boolean alreadyInbound = runtime.getInboundTasks().stream()
-                .anyMatch(t -> qi.getInspectionNo().equals(String.valueOf(t.get("refNo")))
-                        && !"已取消".equals(String.valueOf(t.get("status"))));
-        if (alreadyInbound || hasPersistedProductInbound(qi)) {
+        if (hasPersistedProductInbound(qi)) {
             return;
         }
 
-        int submitQty = inspectionSubmitQty(qi.getInspectionNo());
-        int sampleQual = intVal(qi.getQualifiedQuantity());
-        int sampleUnqual = intVal(qi.getUnqualifiedQuantity());
-        int sampleQty = intVal(qi.getSampleQuantity());
-        int qualQty = resolveInboundReleaseQty(submitQty, sampleQual, sampleUnqual, sampleQty);
-        if (qualQty <= 0 && wo != null && wo.getPlannedQuantity() != null) {
-            qualQty = Math.max(0, wo.getPlannedQuantity().intValue() - sampleUnqual);
-        }
-        if (qualQty <= 0) {
-            qualQty = Math.max(sampleQty, 1);
-        }
+        int qualQty = releasedQuantity(qi);
+        if (qualQty<=0 || hasCurrentInboundTask(runtime,qi,wo,qualQty)) return;
 
         ensureInspectionProductModel(runtime, qi, wo);
         addInboundTask(runtime, "质检合格", qi.getInspectionNo(), wo, qi, qualQty);
@@ -283,18 +287,31 @@ public class MesWorkflowService {
             dispatchTaskMapper.updateDispatch(dispatch);
         }
         if (wo != null) {
+            wo = workOrderMapper.lockById(wo.getWorkOrderId());
             BigDecimal current = wo.getQualifiedQuantity() != null ? wo.getQualifiedQuantity() : BigDecimal.ZERO;
             wo.setQualifiedQuantity(current.add(BigDecimal.valueOf(qualQty)));
             syncWorkOrderStatus(wo);
             syncPlanProgress(wo, qualQty);
             wo.setUpdatedAt(now);
             workOrderMapper.updateWorkOrder(wo);
+            if ("RECHECK".equals(qi.getInspectionType())) {
+                workOrderMapper.completeIfFullyReleased(wo.getWorkOrderId());
+            }
         }
         appendLog(runtime, "质量管理", "质检通过，生成入库任务 " + qualQty + " 台",
                 qi.getInspectionNo(), operator, roleKey != null ? roleKey : "quality");
         mesRuntimeStore.save(runtime);
         // 质检通过不走 /mes/action，必须主动失效快照，否则仓储端 30s 内仍看到旧空列表
         mesSnapshotService.invalidateSnapshotCache();
+    }
+
+    private boolean finishPassedRepair(QualityInspection inspection, WorkOrder order, MesRuntimeState runtime) {
+        if (qualityTraceEvidence == null || order == null || inspection.getWorkReportId() == null
+                || !qualityTraceEvidence.finishReportedRepair(inspection, runtime.getExtras())) {
+            return false;
+        }
+        workOrderMapper.completeIfFullyReleased(order.getWorkOrderId());
+        return true;
     }
 
     /**
@@ -307,7 +324,7 @@ public class MesWorkflowService {
         int created = 0;
         LocalDateTime cutoff = LocalDateTime.now().minusDays(14);
         for (QualityInspection qi : qualityInspectionMapper.inspectionList()) {
-            if (qi == null || !"PASSED".equals(qi.getInspectionStatus())) {
+            if (!qualityReleased(qi)) {
                 continue;
             }
             if (qi.getInspectedAt() != null && qi.getInspectedAt().isBefore(cutoff)) {
@@ -321,25 +338,8 @@ public class MesWorkflowService {
             if (hasPersistedProductInbound(qi)) {
                 continue;
             }
-            boolean exists = runtime.getInboundTasks().stream()
-                    .anyMatch(t -> qi.getInspectionNo().equals(String.valueOf(t.get("refNo")))
-                            && !"已取消".equals(String.valueOf(t.get("status"))));
-            if (exists) {
-                continue;
-            }
-            Map<String, Object> inspExtra = runtime.getExtras()
-                    .getOrDefault("inspection:" + qi.getInspectionNo(), Map.of());
-            int submitQty = inspectionSubmitQty(qi.getInspectionNo());
-            int sampleQual = intVal(qi.getQualifiedQuantity());
-            int sampleUnqual = intVal(qi.getUnqualifiedQuantity());
-            int sampleQty = intVal(qi.getSampleQuantity());
-            int qualQty = resolveInboundReleaseQty(submitQty, sampleQual, sampleUnqual, sampleQty);
-            if (qualQty <= 0 && wo != null && wo.getPlannedQuantity() != null) {
-                qualQty = Math.max(0, wo.getPlannedQuantity().intValue() - sampleUnqual);
-            }
-            if (qualQty <= 0) {
-                qualQty = Math.max(sampleQty, 1);
-            }
+            int qualQty=releasedQuantity(qi);
+            if (qualQty<=0 || hasCurrentInboundTask(runtime,qi,wo,qualQty)) continue;
             ensureInspectionProductModel(runtime, qi, wo);
             addInboundTask(runtime, "质检合格", qi.getInspectionNo(), wo, qi, qualQty);
             // 仅对近期通过的单据补发通知，避免历史补齐刷屏
@@ -382,7 +382,9 @@ public class MesWorkflowService {
         if (inspectionNo == null || inspectionNo.isBlank()) {
             return 0;
         }
-        MesRuntimeState runtime = mesRuntimeStore.load();
+        Integer receipt=qualityTraceEvidence==null?null:qualityTraceEvidence.lots(List.of(inspectionNo)).get(inspectionNo);
+        if(receipt!=null)return receipt;
+        MesRuntimeState runtime = mesRuntimeStore.loadReadOnly();
         Map<String, Object> extra = runtime.getExtras()
                 .getOrDefault("inspection:" + inspectionNo, Map.of());
         int quantity = intVal(extra.get("submitQty"));
@@ -394,7 +396,9 @@ public class MesWorkflowService {
     public Map<String,Integer> inspectionSubmitQuantities(Collection<String> inspectionNos) {
         var numbers=inspectionNos.stream().filter(Objects::nonNull).filter(s->!s.isBlank()).distinct().toList();
         if(numbers.isEmpty())return Map.of();var result=new HashMap<String,Integer>();var runtime=mesRuntimeStore.loadReadOnly();var missing=new ArrayList<String>();
-        for(String number:numbers){int quantity=intVal(runtime.getExtras().getOrDefault("inspection:"+number,Map.of()).get("submitQty"));result.put(number,Math.max(quantity,0));if(quantity<=0)missing.add(number);}
+        if(qualityTraceEvidence!=null)for(int i=0;i<numbers.size();i+=500)
+            result.putAll(qualityTraceEvidence.lots(numbers.subList(i,Math.min(numbers.size(),i+500))));
+        for(String number:numbers){if(result.containsKey(number))continue;int quantity=intVal(runtime.getExtras().getOrDefault("inspection:"+number,Map.of()).get("submitQty"));result.put(number,Math.max(quantity,0));if(quantity<=0)missing.add(number);}
         for(int offset=0;offset<missing.size();offset+=500){
             var batch=missing.subList(offset,Math.min(offset+500,missing.size()));
             for(var row:qualityInspectionMapper.openedBatchQuantities(batch)){String number=Objects.toString(row.get("inspectionNo"),"");if(result.containsKey(number))result.put(number,intVal(row.get("batchQuantity")));}
@@ -1375,7 +1379,8 @@ public class MesWorkflowService {
         extra.put("planStart", str(p, "planStart", fmt(now)));
         extra.put("planEnd", str(p, "planEnd", ""));
         appendLog(runtime, "生产管理", "派工给 " + extra.get("operatorName"), dispatchNo, operator, roleKey);
-        pushDispatchNotice(runtime, dispatchNo, wo.getWorkOrderNo(), step, opUser, eq,
+        pushDispatchNotice(runtime, dispatchNo, wo.getWorkOrderNo(), step != null ? step.getStepName() : null,
+                opUser, eq.getEquipmentName(),
                 decimal(p.get("planQty")), assigner, operator);
         mesRuntimeStore.save(runtime);
         return Map.of("id", dispatchNo, "operatorUsername",opUser.getUsername(),
@@ -1386,7 +1391,7 @@ public class MesWorkflowService {
 
     /** 派工通知：仅投递给被派工的操作员账号。 */
     private void pushDispatchNotice(MesRuntimeState runtime, String dispatchNo, String workOrderNo,
-                                    ProcessStep step, User operator, Equipment equipment,
+                                    String processStep, User operator, String equipmentName,
                                     BigDecimal planQty, User assigner, String assignerUsername) {
         if (operator == null || operator.getUsername() == null || operator.getUsername().isBlank()) {
             return;
@@ -1395,8 +1400,8 @@ public class MesWorkflowService {
             trainingEvents.notice("production.dispatch.created",dispatchNo,"OPERATOR",operator.getUsername(),"新派工任务 "+dispatchNo,"工单 "+workOrderNo+" 已派工，请核对工序和设备后接收。","/production/my-dispatch","dispatch",Map.of("workOrderNo",workOrderNo,"dispatchNo",dispatchNo));
             return;
         }
-        String stepName = step != null && step.getStepName() != null ? step.getStepName() : "未知工序";
-        String equipName = equipment != null ? equipment.getEquipmentName() : "";
+        String stepName = Objects.toString(processStep, "未知工序");
+        String equipName = Objects.toString(equipmentName, "");
         int qty = planQty != null ? planQty.intValue() : 0;
         String fromName = assigner != null && assigner.getRealName() != null && !assigner.getRealName().isBlank()
                 ? assigner.getRealName()
@@ -1434,8 +1439,18 @@ public class MesWorkflowService {
         // and must still appear for their recipient after cache loss or the global notice cap.
         User recipient = findUserByUsername(target);
         if (recipient != null) {
+            List<DispatchTask> tasks = dispatchTaskMapper.dispatchList();
+            if (supervisorDispatchAudit != null) {
+                if (trainingEvents == null || trainingNotifications == null)
+                    result.addAll(0, supervisorDispatchAudit.inbox(recipient.getUserId(),target));
+                Set<String> transferred = supervisorDispatchAudit.adjustedNumbers();
+                Set<String> noLongerOwned = new HashSet<>();
+                for (DispatchTask task : tasks) if (transferred.contains(task.getDispatchNo())
+                        && !Objects.equals(recipient.getUserId(),task.getOperatorId())) noLongerOwned.add(task.getDispatchNo());
+                result.removeIf(n -> noLongerOwned.contains(str(n,"dispatchNo")));
+            }
             Set<String> known = result.stream().map(n -> str(n,"dispatchNo")).collect(java.util.stream.Collectors.toSet());
-            for (DispatchTask task : dispatchTaskMapper.dispatchList()) {
+            for (DispatchTask task : tasks) {
                 if (!Objects.equals(recipient.getUserId(),task.getOperatorId()) || !"ASSIGNED".equals(task.getStatus())
                     || known.contains(task.getDispatchNo())) continue;
                 result.add(Map.of("id","DISPATCH-" + task.getDispatchNo(),"kind","dispatch","targetUsername",target,
@@ -1481,8 +1496,13 @@ public class MesWorkflowService {
         if (d == null || !"ASSIGNED".equals(d.getStatus())) {
             throw new BusinessException("派工状态不允许接收");
         }
+        BigDecimal remaining = safe(d.getAssignedQuantity()).subtract(safe(d.getCompletedQuantity()));
+        if (remaining.signum() <= 0) {
+            throw new BusinessException(409, "这张派工没有待接收的剩余数量");
+        }
         LocalDateTime now = LocalDateTime.now();
         d.setStatus("ACCEPTED");
+        d.setAcceptedQuantity(remaining);
         d.setAcceptedAt(now);
         d.setUpdatedAt(now);
         dispatchTaskMapper.updateDispatch(d);
@@ -1509,10 +1529,11 @@ public class MesWorkflowService {
         d.setStatus("PRODUCING");
         d.setUpdatedAt(now);
         dispatchTaskMapper.updateDispatch(d);
+        if (productionTime!=null) productionTime.started(d,operator,now);
 
         if (wo != null) {
             wo.setStatus("PRODUCING");
-            wo.setActualStartTime(now);
+            if (wo.getActualStartTime() == null) wo.setActualStartTime(now);
             wo.setUpdatedAt(now);
             workOrderMapper.updateWorkOrder(wo);
         }
@@ -1653,6 +1674,32 @@ public class MesWorkflowService {
 
     // —— 报工 ——
 
+    private Object productionTimeDetail(Map<String,Object> p,String actor,String role) {
+        DispatchTask d=findDispatchByNo(str(p,"dispatchId"));
+        if (d==null) throw new BusinessException(404,"派工单不存在");
+        User owner=userMapper.getUserById(d.getOperatorId());
+        String username=owner==null?"":owner.getUsername();
+        boolean mine=actor.equals(username);
+        if (!mine && !Set.of("manager","admin").contains(role)) throw new BusinessException(403,"只能查询本人派工的生产记录");
+        return productionTime.detail(d,workOrderMapper.getWorkOrderById(d.getWorkOrderId()),username,mine);
+    }
+
+    private Object changeProduction(Map<String,Object> p,String actor,String role,boolean stop) {
+        DispatchClaim claim=lockDispatchProgress(str(p,"dispatchId"),actor,false);
+        requireActiveOperator(claim.operator());
+        String category=str(p,"category");
+        var receipt=productionTime.change(claim.dispatch(),claim.workOrder(),actor,stop,p,alarmNo->createAlarm(
+                Map.of("dispatchNo",claim.dispatch().getDispatchNo(),"workOrderId",claim.workOrder().getWorkOrderNo(),
+                       "description",str(p,"reason").strip(),"type",category,"source","生产停工"),
+                actor,role,alarmNo,"EQUIPMENT".equals(category)));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override public void afterCommit() { mesSnapshotService.invalidateSnapshotCache(); }
+            });
+        }
+        return receipt;
+    }
+
     private Map<String, Object> submitReport(Map<String, Object> p, String operator, String roleKey) {
         String dispatchNo = str(p, "dispatchId");
         // Reports use the same lock order as receipt/start, including FK parent rows.
@@ -1683,12 +1730,21 @@ public class MesWorkflowService {
         if (!List.of("ACCEPTED", "PRODUCING", "RUNNING").contains(d.getStatus())) {
             throw new BusinessException("派工状态不允许报工");
         }
+        if ("ACCEPTED".equals(d.getStatus()) && supervisorDispatchAudit != null
+                && supervisorDispatchAudit.wasAdjusted(d.getDispatchId(), dispatchNo)) {
+            throw new BusinessException(409, "派工安排已调整，请核对设备并开工后再报工");
+        }
         LocalDateTime now = LocalDateTime.now();
         String reportNo = retryReportNo != null ? retryReportNo : nextNo("WR", workReportMapper.reportList(), WorkReport::getReportNo);
 
-        LocalDateTime startTime = parseDateTime(str(p, "startTime"), now.minusHours(2));
-        LocalDateTime endTime = parseDateTime(str(p, "endTime"), now);
-        if (!endTime.isAfter(startTime)) {
+        OperatorProductionTime.Timing timing=null;
+        if (productionTime!=null && productionTime.installed()) {
+            timing=productionTime.timeReport(d,operator,OperatorProductionTime.inputTime(p.get("startTime")),
+                    OperatorProductionTime.inputTime(p.get("endTime")),now);
+        }
+        LocalDateTime startTime = timing==null ? parseDateTime(str(p, "startTime"), now.minusHours(2)) : timing.start();
+        LocalDateTime endTime = timing==null ? parseDateTime(str(p, "endTime"), now) : timing.end();
+        if (timing==null && !endTime.isAfter(startTime)) {
             throw new BusinessException("结束时间须晚于开始时间");
         }
         BigDecimal reportQty = decimal(p.get("reportQty"));
@@ -1701,7 +1757,7 @@ public class MesWorkflowService {
             throw new BusinessException("报工数量超出剩余任务数量（剩余 " + assigned.subtract(prevCompleted).max(BigDecimal.ZERO).toPlainString() + "）");
         }
         long minutes = java.time.Duration.between(startTime, endTime).toMinutes();
-        BigDecimal workHours = BigDecimal.valueOf(Math.max(1, minutes))
+        BigDecimal workHours = timing!=null ? timing.hours() : BigDecimal.valueOf(Math.max(1, minutes))
                 .divide(BigDecimal.valueOf(60), 1, java.math.RoundingMode.HALF_UP);
 
         if (d.getOperatorId() == null && (op == null || op.getUserId() == null)) {
@@ -1730,6 +1786,7 @@ public class MesWorkflowService {
         r.setCreatedAt(now);
         r.setUpdatedAt(now);
         workReportMapper.insertReport(r);
+        if (timing!=null) productionTime.recordReport(d,operator,reportNo,timing,now);
 
         if (assigned.compareTo(BigDecimal.ZERO) <= 0) {
             assigned = reportQty;
@@ -1862,7 +1919,8 @@ public class MesWorkflowService {
         qi.setInspectionType(inspectionTypeToDb(isRework ? "复检" : "终检"));
         qi.setInspectionCategory(isRework ? "SEMI_FINISHED" : "FINISHED_PRODUCT");
         qi.setInspectionStatus("PENDING");
-        qi.setSampleQuantity(BigDecimal.valueOf(qualifiedQty));
+        // A new receipt stores the lot independently, before QC chooses its sample.
+        qi.setSampleQuantity(qualityTraceEvidence!=null && qualityTraceEvidence.installed()?BigDecimal.ZERO:BigDecimal.valueOf(qualifiedQty));
         qi.setQualifiedQuantity(BigDecimal.ZERO);
         qi.setUnqualifiedQuantity(BigDecimal.ZERO);
         qi.setInspectionResult("PENDING");
@@ -1876,6 +1934,10 @@ public class MesWorkflowService {
         qi.setUpdatedAt(now);
         qualityInspectionMapper.insertInspection(qi);
         inspectionHistory.append(qi.getInspectionId(), InspectionRoundHistory.Event.OPENED, operator);
+        if(qualityTraceEvidence!=null) {
+            qualityTraceEvidence.recordLot(qi,qualifiedQty,isRework?"REWORK":"PRODUCTION");
+            if(isRework)qualityTraceEvidence.bindInspection(d,qi);
+        }
 
         d.setStatus("QC_PENDING");
         d.setUpdatedAt(now);
@@ -1997,45 +2059,45 @@ public class MesWorkflowService {
         Map<String, Object> inspExtra = runtime.getExtras().getOrDefault("inspection:" + qcNo, Map.of());
         String dispatchNo = String.valueOf(inspExtra.getOrDefault("dispatchId", ""));
         DispatchTask dispatch = findDispatchByNo(dispatchNo);
-        int submitQty = intVal(inspExtra.get("submitQty"));
+        int submitQty = inspectionSubmitQty(qcNo);
         int inspectedQty = intVal(payload.get("qualifiedQty")) + intVal(payload.get("unqualifiedQty"));
-        if (submitQty > 0 && inspectedQty > submitQty) {
-            throw new BusinessException("质检数量不能超过本次提交数量：" + submitQty);
+        if (intVal(qi.getSampleQuantity())<=0 || inspectedQty!=intVal(qi.getSampleQuantity()) ||
+                (submitQty>0 && inspectedQty>submitQty)) {
+            throw new BusinessException("抽检数量应等于合格数加不合格数，且不能超过已知送检批量");
         }
 
         if ("合格".equals(result) || "让步接收".equals(result)) {
-            int qualQty = intVal(payload.get("qualifiedQty"));
-            addInboundTask(runtime, result, qcNo, wo, qi, qualQty);
-            if (dispatch != null) {
+            boolean finishedProduct = isFinishedProductInspection(qi, wo);
+            boolean repair = (!finishedProduct || recheck) && finishPassedRepair(qi, wo, runtime);
+            int qualQty = finishedProduct && !repair ? releasedQuantity(qi) : 0;
+            if(qualQty>0 && !hasCurrentInboundTask(runtime,qi,wo,qualQty) && !hasPersistedProductInbound(qi))
+                addInboundTask(runtime, result, qcNo, wo, qi, qualQty);
+            if (!repair && dispatch != null) {
                 dispatch.setStatus("COMPLETED");
                 dispatch.setUpdatedAt(now);
                 dispatchTaskMapper.updateDispatch(dispatch);
             }
-            if (wo != null) {
-                wo.setQualifiedQuantity(wo.getQualifiedQuantity().add(decimal(payload.get("qualifiedQty"))));
+            if (!repair && wo != null) {
+                wo = workOrderMapper.lockById(wo.getWorkOrderId());
+                wo.setQualifiedQuantity(safe(wo.getQualifiedQuantity()).add(BigDecimal.valueOf(qualQty)));
                 syncWorkOrderStatus(wo);
                 syncPlanProgress(wo, qualQty);
                 workOrderMapper.updateWorkOrder(wo);
+                if (recheck && qualQty > 0) {
+                    workOrderMapper.completeIfFullyReleased(wo.getWorkOrderId());
+                }
             }
             String defectId = String.valueOf(inspExtra.getOrDefault("defectId", ""));
             if (!defectId.isBlank()) {
                 NonconformingProduct defect = findDefectByNo(defectId);
                 if (defect != null) {
-                    defect.setHandleStatus("REWORKED");
-                    defect.setHandleMethod("已返修");
+                    defect.setHandleStatus("COMPLETED");
+                    defect.setHandleMethod("REWORK");
                     defect.setUpdatedAt(now);
                     nonconformingProductMapper.updateNonconforming(defect);
                 }
             }
         } else if ("不合格".equals(result)) {
-            int qualQty = intVal(payload.get("qualifiedQty"));
-            if (qualQty > 0) {
-                addInboundTask(runtime, "质检合格", qcNo, wo, qi, qualQty);
-                if (wo != null) {
-                    wo.setQualifiedQuantity(wo.getQualifiedQuantity().add(BigDecimal.valueOf(qualQty)));
-                    syncPlanProgress(wo, qualQty);
-                }
-            }
             int defectQty = intVal(payload.get("unqualifiedQty"));
             if (defectQty > 0) {
                 createDefectRecord(runtime, qi, dispatch, wo, payload, defectQty, operator, now);
@@ -2291,27 +2353,38 @@ public class MesWorkflowService {
     private String reworkDefect(Map<String, Object> p, String operator, String roleKey) {
         String defectNo = str(p, "defectId");
         NonconformingProduct defect = findDefectByNo(defectNo);
-        if (defect == null || !"PENDING".equals(defect.getHandleStatus())) {
+        if(defect==null || defect.getInspectionId()==null) throw new BusinessException("缺少返修源检验单");
+        QualityInspection origin=inspectionHistory.beforeWrite(defect.getInspectionId());
+        defect=nonconformingProductMapper.lockById(defect.getNonconformingId());
+        if (defect == null || !"PENDING".equals(defect.getHandleStatus()) || defect.getWorkOrderId()==null) {
             throw new BusinessException("不合格品状态不允许返修");
         }
         LocalDateTime now = LocalDateTime.now();
         User handler = findUserByUsername(operator);
         WorkOrder wo = workOrderMapper.getWorkOrderById(defect.getWorkOrderId());
+        if (wo == null) throw new BusinessException(409, "返修来源工单不存在，请核对不合格品记录");
 
         MesRuntimeState runtime = mesRuntimeStore.load();
         Map<String, Object> defectExtra = runtime.getExtras().getOrDefault("defect:" + defectNo, Map.of());
-        String opUsername = String.valueOf(defectExtra.getOrDefault("operator", "operator"));
+        Long reportId=defect.getWorkReportId()!=null?defect.getWorkReportId():origin.getWorkReportId();
+        WorkReport sourceReport=reportId==null?null:workReportMapper.getReportById(reportId);
+        User originalWorker=sourceReport!=null && Objects.equals(sourceReport.getWorkOrderId(),defect.getWorkOrderId())?
+                userMapper.getUserById(sourceReport.getOperatorId()):null;
+        String opUsername=str(p,"operatorUsername",originalWorker!=null?originalWorker.getUsername():str(defectExtra,"operator"));
         User opUser = findUserByUsername(opUsername);
+        if(opUser==null)throw new BusinessException("无法确定返修操作员，请选择实际的生产操作员");
+        requireActiveOperator(opUser);
         String dispatchNo = nextNo("DT", dispatchTaskMapper.dispatchList(), DispatchTask::getDispatchNo);
 
         DispatchTask d = new DispatchTask();
         d.setDispatchNo(dispatchNo);
         d.setWorkOrderId(defect.getWorkOrderId());
-        d.setStepId(1L);
+        // This is a repair station. Its output is tracked through its own report and reinspection.
         d.setOperatorId(opUser != null ? opUser.getUserId() : null);
         d.setAssignedQuantity(defect.getQuantity());
         d.setAcceptedQuantity(BigDecimal.ZERO);
         d.setCompletedQuantity(BigDecimal.ZERO);
+        d.setAssignedBy(handler != null ? handler.getUserId() : null);
         d.setAssignedAt(now);
         d.setStatus("ASSIGNED");
         d.setCreatedAt(now);
@@ -2322,59 +2395,110 @@ public class MesWorkflowService {
         dispExtra.put("processStep", "返修");
         dispExtra.put("equipment", "返修工位");
         dispExtra.put("operator", opUsername);
-        dispExtra.put("operatorName", defectExtra.getOrDefault("operatorName", "王操作"));
+        dispExtra.put("operatorName", opUser.getRealName());
         dispExtra.put("defectId", defectNo);
         dispExtra.put("planStart", fmt(now));
         dispExtra.put("planEnd", fmt(now));
 
-        defect.setHandleStatus("REWORKING");
-        defect.setHandleMethod("返修");
+        defect.setHandleStatus("PROCESSING");
+        defect.setHandleMethod("REWORK");
+        if(qualityTraceEvidence!=null)qualityTraceEvidence.recordRepair(defect,origin,d,false,operator,str(p,"remark"));
         defect.setHandledBy(handler != null ? handler.getUserId() : null);
         defect.setHandledAt(now);
         defect.setUpdatedAt(now);
         nonconformingProductMapper.updateNonconforming(defect);
 
-        if (wo != null) {
-            wo.setStatus("PRODUCING");
-            wo.setUpdatedAt(now);
-            workOrderMapper.updateWorkOrder(wo);
-        }
+        wo.setStatus("PRODUCING");
+        wo.setUpdatedAt(now);
+        workOrderMapper.updateWorkOrder(wo);
         appendLog(runtime, "质量管理", "派返修 " + intVal(defect.getQuantity()) + " 台", defectNo, operator, roleKey);
+        pushDispatchNotice(runtime, dispatchNo, wo.getWorkOrderNo(), "返修", opUser, "返修工位",
+                d.getAssignedQuantity(), handler, operator);
         mesRuntimeStore.save(runtime);
         return dispatchNo;
     }
 
     // —— 仓储 ——
 
+    static boolean qualityReleased(QualityInspection qi) {
+        return qi!=null && qualityReleased(qi.getInspectionStatus(),qi.getInspectionResult());
+    }
+    static boolean qualityReleased(String status,String result) {
+        return "PASSED".equals(status) && ("QUALIFIED".equals(result) || "CONCESSION".equals(result));
+    }
+
+    private int releasedQuantity(QualityInspection qi) {
+        return authorizedUnits(qi.getInspectionStatus(),qi.getInspectionResult(),inspectionSubmitQty(qi.getInspectionNo()),
+                intVal(qi.getSampleQuantity()),intVal(qi.getQualifiedQuantity()),intVal(qi.getUnqualifiedQuantity()));
+    }
+    static int authorizedUnits(String status,String result,int lot,int sample,int good,int bad) {
+        if(!qualityReleased(status,result) || sample<=0 || lot<sample || good<0 || bad<0 || (long)good+bad!=sample) return 0;
+        return resolveInboundReleaseQty(lot,good,bad,sample);
+    }
+
+    private boolean hasCurrentInboundTask(MesRuntimeState runtime,QualityInspection qi,WorkOrder wo,int quantity) {
+        boolean found=false;
+        for(var task:runtime.getInboundTasks()) {
+            if(!qi.getInspectionNo().equals(task.get("refNo"))) continue;
+            if(!"待入库".equals(task.get("status")))continue;
+            if(task.get("inspectionId")!=null && longVal(task.get("inspectionId"))!=qi.getInspectionId())continue;
+            if(!Objects.equals(qi.getBatchNo(),task.get("batchNo")) || wo==null || !Objects.equals(wo.getWorkOrderNo(),task.get("workOrderId")))continue;
+            if(intVal(task.get("quantity"))==quantity) found=true;
+            else task.put("status","已取消");
+        }
+        return found;
+    }
+
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> warehouseInboundReview(String taskId) {
+        var task=findRuntimeTask(mesRuntimeStore.loadReadOnly().getInboundTasks(),taskId);
+        if(task==null || !"待入库".equals(task.get("status")))return Map.of("allowed",false,"message","该任务已处理或已撤销");
+        var q=findInspectionByNo(str(task,"refNo"));
+        if(q==null)return Map.of("allowed",false,"message","源质检单不存在");
+        int lot=inspectionSubmitQty(q.getInspectionNo()),released=authorizedUnits(q.getInspectionStatus(),q.getInspectionResult(),lot,
+                intVal(q.getSampleQuantity()),intVal(q.getQualifiedQuantity()),intVal(q.getUnqualifiedQuantity()));
+        WorkOrder wo=findWorkOrderByNo(str(task,"workOrderId"));
+        String reason="";
+        if(!qualityReleased(q))reason="源质检单当前未放行";
+        else if(wo==null || !Objects.equals(wo.getWorkOrderId(),q.getWorkOrderId()) || !isFinishedProductInspection(q,wo)
+                || !Objects.equals(q.getBatchNo(),task.get("batchNo")) || (task.get("inspectionId")!=null && longVal(task.get("inspectionId"))!=q.getInspectionId()))
+            reason="质检单与待办的工单、批次或来源身份不一致";
+        else if(released<=0 || intVal(task.get("quantity"))!=released)reason="待入库数量与当前质检放行数量不一致";
+        else if(hasPersistedProductInbound(q))reason="该检验单已入库";
+        else if(hasUnattributedProductInbound(q))reason="已有缺少源检验单的历史流水，请先核对";
+        var view=new LinkedHashMap<String,Object>();view.put("allowed",reason.isEmpty());view.put("message",reason.isEmpty()?"已放行，确认入库时将再次核验":reason);
+        view.put("inspectionNo",q.getInspectionNo());view.put("status",q.getInspectionStatus());view.put("result",q.getInspectionResult());
+        view.put("lot",lot>0?lot:null);view.put("sample",q.getSampleQuantity());view.put("released",released);
+        view.put("version",warehouseReconciliation.releaseVersion(task,q,lot,released));return view;
+    }
+
     private Map<String, Object> confirmInbound(Map<String, Object> p, String operator, String roleKey) {
         String taskId = str(p, "taskId");
         MesRuntimeState runtime = mesRuntimeStore.load();
         Map<String, Object> task = findRuntimeTask(runtime.getInboundTasks(), taskId);
         if (task == null || !"待入库".equals(task.get("status"))) {
-            throw new BusinessException("入库任务状态不允许确认");
+            throw new BusinessException(409,"入库任务已处理或已撤销，请刷新待办");
         }
         QualityInspection inspection = qualityInspectionMapper.lockByNo(String.valueOf(task.get("refNo")));
-        boolean qualifiedPart = inspection != null && "FAILED".equals(inspection.getInspectionStatus())
-                && safe(inspection.getQualifiedQuantity()).signum() > 0
-                && intVal(task.get("quantity")) == intVal(inspection.getQualifiedQuantity());
-        if (inspection == null || (!"PASSED".equals(inspection.getInspectionStatus()) && !qualifiedPart)) {
-            throw new BusinessException("质检单当前未放行，不能确认入库");
+        if (!qualityReleased(inspection)) {
+            throw new BusinessException(409,"质检单当前未放行，不能确认入库");
         }
         if (task.get("inspectionId") != null && longVal(task.get("inspectionId")) != inspection.getInspectionId()) {
             throw new BusinessException("入库任务的源质检单已变化，请刷新核对");
         }
         if (inventoryTransactionMapper.lockInspectionInboundReceipt(inspection.getInspectionId()) != null) {
-            throw new BusinessException("该质检批次已入库，请刷新库存和待办");
+            throw new BusinessException(409,"该质检批次已入库，请刷新库存和待办");
         }
         if (hasUnattributedProductInbound(inspection)) {
             throw new BusinessException("该批次有缺少源质检标识的历史入库流水，请先核对，避免重复入库");
         }
-        int releasedQuantity = qualifiedPart ? intVal(inspection.getQualifiedQuantity())
-                : resolveInboundReleaseQty(inspectionSubmitQty(inspection.getInspectionNo()),
-                    intVal(inspection.getQualifiedQuantity()), intVal(inspection.getUnqualifiedQuantity()),
-                    intVal(inspection.getSampleQuantity()));
-        if (intVal(task.get("quantity")) <= 0 || intVal(task.get("quantity")) > releasedQuantity) {
-            throw new BusinessException("入库任务超出当前质检放行数量，请刷新核对");
+        int lot=inspectionSubmitQty(inspection.getInspectionNo());
+        int releasedQuantity=authorizedUnits(inspection.getInspectionStatus(),inspection.getInspectionResult(),lot,
+                intVal(inspection.getSampleQuantity()),intVal(inspection.getQualifiedQuantity()),intVal(inspection.getUnqualifiedQuantity()));
+        if(p.containsKey("reviewVersion") && !warehouseReconciliation.releaseVersion(task,inspection,lot,releasedQuantity).equals(p.get("reviewVersion")))
+            throw new BusinessException(409,"质检放行记录已变化，请重新核对后选择库位确认");
+        if (releasedQuantity<=0 || intVal(task.get("quantity")) != releasedQuantity) {
+            throw new BusinessException(409,"入库任务与当前质检放行数量不一致，请核对送检批量、抽样和判定");
         }
         LocalDateTime now = LocalDateTime.now();
         User handler = findUserByUsername(operator);
@@ -2390,6 +2514,7 @@ public class MesWorkflowService {
                 || (inspection.getMaterialId() != null && !Objects.equals(inspection.getMaterialId(), mat.getMaterialId()))) {
             throw new BusinessException("入库任务的工单、批次或物料与源质检单不一致，请刷新核对");
         }
+        if(!isFinishedProductInspection(inspection,wo))throw new BusinessException("该源质检单不属于成品放行范围");
         if(warehouseSlotService.listAvailableSlots("FINISHED",null).stream().noneMatch(s->Objects.equals(str(p,"slotCode"),s.get("slotCode"))))throw new BusinessException("成品库位不可用，请重新选择");
         InventoryBarcode barcode = null;
         Inventory inv = null;
@@ -2507,20 +2632,25 @@ public class MesWorkflowService {
         String materialCode = normalizeIssueMaterialCode(String.valueOf(task.get("materialCode")));
         task.put("materialCode", materialCode);
         Material mat = findMaterialByCode(materialCode);
-        Inventory inv = mat != null ? findInventoryByMaterial(mat.getMaterialId()) : null;
-        if (inv == null) {
-            throw new BusinessException("库存不足");
-        }
+        if(mat==null || qty<=0 || qty>intVal(task.get("requiredQty"))-intVal(task.get("issuedQty")))
+            throw new BusinessException(409,"请核对物料和本次尚未领用的数量");
+        Inventory inv;
         LocalDateTime now = LocalDateTime.now();
         User handler = findUserByUsername(operator);
         String barcodeNo = str(p, "barcodeNo");
         if (!barcodeNo.isBlank()) {
             InventoryBarcode issueBarcode = warehouseBarcodeService.scanIssue(
                     barcodeNo, BigDecimal.valueOf(qty), String.valueOf(task.get("workOrderId")), operator);
-            if (issueBarcode != null && !mat.getMaterialId().equals(issueBarcode.getMaterialId())) {
-                throw new BusinessException("扫码条码与领料物料不一致");
-            }
-        }
+            inv=issueBarcode==null || issueBarcode.getInventoryId()==null?null:inventoryMapper.lockById(issueBarcode.getInventoryId());
+            if(inv==null || !mat.getMaterialId().equals(issueBarcode.getMaterialId()) || !mat.getMaterialId().equals(inv.getMaterialId())
+                    || !Objects.equals(inv.getBatchNo(),issueBarcode.getBatchNo()))
+                throw new BusinessException(409,"扫码条码与实际库存物料或批次不一致");
+        } else if(p.get("inventoryId")!=null){
+            inv=inventoryMapper.lockById(longVal(p.get("inventoryId")));
+        } else inv=inventoryMapper.lockAvailable(mat.getMaterialId(),BigDecimal.valueOf(qty));
+        if(inv==null || !mat.getMaterialId().equals(inv.getMaterialId()) || !"NORMAL".equals(inv.getInventoryStatus())
+                || safe(inv.getQuantityAvailable()).compareTo(BigDecimal.valueOf(qty))<0)
+            throw new BusinessException(409,"该批次库位的可用库存不足，请分批领料或复核库位");
         applyInventoryIssue(inv, BigDecimal.valueOf(qty));
         inv.setLastTransactionAt(now);
         inv.setUpdatedAt(now);
@@ -2559,7 +2689,7 @@ public class MesWorkflowService {
 
     private boolean shipDelivery(Map<String, Object> p, String operator, String roleKey) {
         String dlvNo = str(p, "dlvId");
-        DeliveryOrder d = findDeliveryByNo(dlvNo);
+        DeliveryOrder d = deliveryOrderMapper.lockShipmentByNo(dlvNo);
         if (d == null || !List.of("PENDING", "PREPARED").contains(d.getDeliveryStatus())) {
             throw new BusinessException("发货单状态不允许出库");
         }
@@ -2571,21 +2701,23 @@ public class MesWorkflowService {
         d.setUpdatedAt(now);
         deliveryOrderMapper.updateDelivery(d);
 
-        Material mat = materialMapper.materialList().stream()
-                .filter(m -> d.getMaterialId().equals(m.getMaterialId())).findFirst().orElse(null);
-        Inventory inv = d.getMaterialId() != null ? findInventoryByMaterial(d.getMaterialId()) : null;
-        if (inv != null && mat != null) {
-            int shipQty = intVal(d.getDeliveryQuantity());
-            if (safe(inv.getQuantityOnHand()).compareTo(BigDecimal.valueOf(shipQty)) < 0) {
-                throw new BusinessException("成品库存不足，无法发货");
-            }
-            applyInventoryIssue(inv, BigDecimal.valueOf(shipQty));
+        Material mat = d.getMaterialId() == null ? null : materialMapper.getMaterialById(d.getMaterialId());
+        BigDecimal remaining = safe(d.getDeliveryQuantity());
+        if (mat == null || remaining.signum() <= 0) throw new BusinessException(409,"请核对发货单的物料与数量");
+        String batch = d.getBatchNo() == null || d.getBatchNo().isBlank() ? null : d.getBatchNo();
+        for (Inventory inv : inventoryMapper.lockShipmentStock(mat.getMaterialId(),batch)) {
+            BigDecimal shipped = remaining.min(inv.getQuantityAvailable());
+            applyInventoryIssue(inv, shipped);
+            inv.setLastTransactionAt(now);
             inv.setUpdatedAt(now);
             inventoryMapper.updateInventory(inv);
             warehouseSlotService.releaseIfEmpty(inv);
-            recordInventoryTransaction(inv, mat, "SALE_OUT", BigDecimal.valueOf(shipQty),
+            recordInventoryTransaction(inv, mat, "SALE_OUT", shipped,
                     d.getWorkOrderId(), handler, now, "发货单" + dlvNo + "出库");
+            remaining = remaining.subtract(shipped);
+            if (remaining.signum() == 0) break;
         }
+        if (remaining.signum() > 0) throw new BusinessException(409,"发货范围内可用库存不足，未确认出库");
 
         CustomerOrder order = customerOrderMapper.getCustomerOrderById(d.getOrderId());
         if (order != null) {
@@ -2600,7 +2732,7 @@ public class MesWorkflowService {
         flow.put("flowType", "发货出库");
         flow.put("materialName", mat != null ? mat.getMaterialName() : "");
         flow.put("materialCode", mat != null ? mat.getMaterialCode() : "");
-        flow.put("quantity", intVal(d.getDeliveryQuantity()));
+        flow.put("quantity", d.getDeliveryQuantity());
         flow.put("direction", "出");
         flow.put("refNo", dlvNo);
         flow.put("operator", operator);
@@ -2675,32 +2807,33 @@ public class MesWorkflowService {
     private boolean receivePurchase(Map<String, Object> p, String operator, String roleKey) {
         String poNo = str(p, "poId");
         int qty = intVal(p.get("qty"));
-        PurchaseOrder po = findPurchaseOrderByNo(poNo);
+        PurchaseOrder po = purchaseOrderMapper.lockReceiptByNo(poNo);
         if (po == null) {
             throw new BusinessException("采购订单不存在");
         }
-        PurchaseOrderItem item = findPurchaseItem(po.getPurchaseOrderId());
+        if (Set.of("RECEIVED","CANCELLED").contains(po.getStatus()))
+            throw new BusinessException(409,"采购单已到货或已取消");
+        var items = purchaseOrderItemMapper.listByOrderIdWithMaterial(po.getPurchaseOrderId());
+        var pending = items.stream().filter(i -> !"CANCELLED".equals(i.getItemStatus())
+                && safe(i.getReceivedQuantity()).compareTo(safe(i.getQuantity())) < 0).toList();
+        var item = p.get("itemId") == null ? (pending.size() == 1 ? pending.get(0) : null) :
+                pending.stream().filter(i -> i.getPurchaseOrderItemId().equals(longVal(p.get("itemId")))).findFirst().orElse(null);
+        if (item == null) throw new BusinessException(409,"请在采购入库中选择待收货的具体明细和库位");
         LocalDateTime now = LocalDateTime.now();
-        BigDecimal arrived = (item != null ? item.getReceivedQuantity() : BigDecimal.ZERO).add(BigDecimal.valueOf(qty));
-        if (item != null) {
-            item.setReceivedQuantity(arrived);
-            boolean fullyReceived = arrived.compareTo(safe(item.getQuantity())) >= 0;
-            item.setItemStatus(fullyReceived ? "RECEIVED" : "PART_RECEIVED");
-            item.setUpdatedAt(now);
-            purchaseOrderItemMapper.updatePurchaseOrderItem(item);
-            Inventory inv = findInventoryByMaterial(item.getMaterialId());
-            if (inv != null) {
-                BigDecimal onHand = safe(inv.getQuantityOnHand()).add(BigDecimal.valueOf(qty));
-                BigDecimal reserved = safe(inv.getQuantityReserved()).min(onHand);
-                inv.setQuantityOnHand(onHand);
-                inv.setQuantityReserved(reserved);
-                inv.setQuantityAvailable(onHand.subtract(reserved).max(BigDecimal.ZERO));
-                inv.setUpdatedAt(now);
-                inventoryMapper.updateInventory(inv);
-            }
-        }
-        // DB chk_purchase_order_status 使用 RECEIVED / PART_RECEIVED（非 ARRIVED）
-        boolean fullyReceived = arrived.compareTo(item != null ? safe(item.getQuantity()) : BigDecimal.valueOf(qty)) >= 0;
+        BigDecimal arrived = safe(item.getReceivedQuantity()).add(BigDecimal.valueOf(qty));
+        if (qty <= 0 || arrived.compareTo(item.getQuantity()) > 0) throw new BusinessException(409,"本次收货量超过待收数量或为零");
+        item.setReceivedQuantity(arrived);
+        item.setItemStatus(arrived.compareTo(item.getQuantity()) == 0 ? "RECEIVED" : "PART_RECEIVED");
+        item.setUpdatedAt(now);
+        purchaseOrderItemMapper.updatePurchaseOrderItem(item);
+        Inventory inv = findInventoryByMaterial(item.getMaterialId());
+        if (inv == null) throw new BusinessException(409,"请在采购入库中选择实际批次和库位");
+        inv = inventoryMapper.lockById(inv.getInventoryId());
+        if (inv == null || !Objects.equals(inv.getMaterialId(),item.getMaterialId())) throw new BusinessException(409,"收货库存已变化");
+        inventoryMapper.increaseQuantity(inv.getInventoryId(),BigDecimal.valueOf(qty),now);
+        User handler = findUserByUsername(operator);
+        warehouseSlotService.recordPurchaseReceipt(inv,BigDecimal.valueOf(qty),po,handler != null ? handler.getUserId() : null,now);
+        boolean fullyReceived = pending.size() == 1 && "RECEIVED".equals(item.getItemStatus());
         po.setStatus(fullyReceived ? "RECEIVED" : "PART_RECEIVED");
         po.setUpdatedAt(now);
         purchaseOrderMapper.updatePurchaseOrder(po);
@@ -2709,7 +2842,7 @@ public class MesWorkflowService {
         Map<String, Object> flow = new LinkedHashMap<>();
         flow.put("id", nextRuntimeId("SF", runtime.getStockFlows()));
         flow.put("flowType", "采购入库");
-        Material mat = item != null ? materialMapper.getMaterialById(item.getMaterialId()) : null;
+        Material mat = materialMapper.getMaterialById(item.getMaterialId());
         flow.put("materialCode", mat != null ? mat.getMaterialCode() : "");
         flow.put("materialName", mat != null ? mat.getMaterialName() : "");
         flow.put("quantity", qty);
@@ -2727,9 +2860,12 @@ public class MesWorkflowService {
     // —— 安灯 ——
 
     private Map<String, Object> createAlarm(Map<String, Object> p, String operator, String roleKey) {
+        return createAlarm(p,operator,roleKey,nextAlarmNo(),true);
+    }
+
+    private Map<String,Object> createAlarm(Map<String,Object> p,String operator,String roleKey,String alarmNo,boolean markEquipmentFault) {
         LocalDateTime now = LocalDateTime.now();
         User reporter = findUserByUsername(operator);
-        String alarmNo = nextAlarmNo();
         WorkOrder wo = findWorkOrderByNo(str(p, "workOrderId"));
         DispatchTask dispatch = findDispatchByNo(str(p, "dispatchNo"));
         if (dispatch == null && wo != null) {
@@ -2766,7 +2902,7 @@ public class MesWorkflowService {
         alarm.setUpdatedAt(now);
         andonAlarmMapper.insertAlarm(alarm);
 
-        if (equipmentId != null) {
+        if (markEquipmentFault && equipmentId != null) {
             Equipment eq = equipmentMapper.getEquipmentById(equipmentId);
             if (eq != null && !"MAINTAINING".equalsIgnoreCase(eq.getStatus()) && !"SCRAPPED".equalsIgnoreCase(eq.getStatus())) {
                 eq.setStatus("FAULT");
@@ -3137,23 +3273,12 @@ public class MesWorkflowService {
     }
 
     private boolean isFinishedProductInspection(QualityInspection qi, WorkOrder wo) {
-        if ("FINISHED_PRODUCT".equals(qi.getInspectionCategory())
-                || "FINAL".equalsIgnoreCase(qi.getInspectionType())
-                || "FINAL_INSPECTION".equalsIgnoreCase(qi.getInspectionType())) {
-            return true;
-        }
-        // 类别未落库时：有关联工单且非来料/半成品，仍按成品质检放行入库
-        if (wo == null) {
-            return false;
-        }
-        if ("RAW_MATERIAL".equals(qi.getInspectionCategory())
-                || "SEMI_FINISHED".equals(qi.getInspectionCategory())
-                || "INCOMING".equalsIgnoreCase(qi.getInspectionType())
-                || "PROCESS".equalsIgnoreCase(qi.getInspectionType())) {
-            return false;
-        }
-        String category = qi.getInspectionCategory();
-        return category == null || category.isBlank();
+        return finishedInspection(qi.getInspectionCategory(),qi.getInspectionType(),wo!=null);
+    }
+    static boolean finishedInspection(String category,String type,boolean hasOrder) {
+        if("RAW_MATERIAL".equals(category) || "SEMI_FINISHED".equals(category))return false;
+        if("FINISHED_PRODUCT".equals(category) || "FINAL".equalsIgnoreCase(type) || "FINAL_INSPECTION".equalsIgnoreCase(type))return true;
+        return hasOrder && (category==null || category.isBlank()) && !"INCOMING".equalsIgnoreCase(type) && !"PROCESS".equalsIgnoreCase(type);
     }
 
     private void ensureInspectionProductModel(MesRuntimeState runtime, QualityInspection qi, WorkOrder wo) {
@@ -3290,13 +3415,18 @@ public class MesWorkflowService {
         NonconformingProduct defect = new NonconformingProduct();
         defect.setNonconformingNo(defectNo);
         defect.setInspectionId(qi.getInspectionId());
+        defect.setWorkReportId(qi.getWorkReportId());
+        defect.setMaterialId(qi.getMaterialId());
         defect.setWorkOrderId(qi.getWorkOrderId());
         defect.setBatchNo(qi.getBatchNo());
         defect.setDefectType(str(payload, "defectLocation"));
         defect.setDefectDescription(str(payload, "description", str(payload, "remark", "质检不合格")));
         defect.setQuantity(BigDecimal.valueOf(defectQty));
-        defect.setSeverity(str(payload, "severity", "轻微"));
-        defect.setHandleMethod("严重".equals(str(payload, "severity")) ? "建议报废" : "建议返修");
+        defect.setSeverity(switch(str(payload,"severity","MINOR")) {
+            case "严重","MAJOR" -> "MAJOR"; case "致命","CRITICAL" -> "CRITICAL";
+            case "一般","GENERAL" -> "GENERAL"; default -> "MINOR";
+        });
+        defect.setHandleMethod("PENDING");
         defect.setHandleStatus("PENDING");
         defect.setRegisteredAt(now);
         defect.setCreatedAt(now);
@@ -3674,6 +3804,8 @@ public class MesWorkflowService {
     }
 
     private void removeInspectionTree(Long inspectionId, String inspectionNo, MesRuntimeState runtime) {
+        inspectionHistory.beforeWrite(inspectionId);
+        inspectionHistory.append(inspectionId,InspectionRoundHistory.Event.DELETED,null);
         new ArrayList<>(nonconformingProductMapper.nonconformingList()).stream()
                 .filter(d -> inspectionId.equals(d.getInspectionId()))
                 .forEach(d -> nonconformingProductMapper.deleteNonconforming(d.getNonconformingId()));
@@ -3785,17 +3917,23 @@ public class MesWorkflowService {
             return 0;
         }
         MesRuntimeState runtime = mesRuntimeStore.load();
+        var inspections=qualityInspectionMapper.inspectionList().stream().filter(i->workOrderId.equals(i.getWorkOrderId())).toList();
+        var receipts=qualityTraceEvidence==null?Map.<String,Integer>of():
+                qualityTraceEvidence.lots(inspections.stream().map(QualityInspection::getInspectionNo).toList());
         int total = 0;
-        for (QualityInspection inspection : qualityInspectionMapper.inspectionList()) {
-            if (!workOrderId.equals(inspection.getWorkOrderId())) {
-                continue;
-            }
+        for (QualityInspection inspection : inspections) {
+            if(!finishedInspection(inspection.getInspectionCategory(),inspection.getInspectionType(),true))continue;
             Map<String, Object> extra = runtime.getExtras()
                     .getOrDefault("inspection:" + inspection.getInspectionNo(), Map.of());
             if (extra.get("defectId") != null) {
                 continue;
             }
             String status = inspection.getInspectionStatus();
+            Integer submitted=receipts.get(inspection.getInspectionNo());
+            if(submitted!=null && !"CLOSED".equals(status)) {
+                total+=submitted;
+                continue;
+            }
             if ("FAILED".equals(status) || "CLOSED".equals(status)) {
                 continue;
             }
@@ -4014,8 +4152,7 @@ public class MesWorkflowService {
     private void recordInventoryTransaction(Inventory inv, Material mat, String type, BigDecimal qty,
                                             Long workOrderId, User user, LocalDateTime now, String remark) {
         InventoryTransaction tx = new InventoryTransaction();
-        tx.setTransactionNo(nextNo("IT", inventoryTransactionMapper.transactionList(),
-                InventoryTransaction::getTransactionNo));
+        tx.setTransactionNo("IT-"+UUID.randomUUID());
         tx.setInventoryId(inv.getInventoryId());
         tx.setMaterialId(mat.getMaterialId());
         tx.setTransactionType(type);
@@ -4163,11 +4300,6 @@ public class MesWorkflowService {
                 .filter(i -> materialId.equals(i.getMaterialId())).findFirst().orElse(null);
     }
 
-    private PurchaseOrderItem findPurchaseItem(Long poId) {
-        return purchaseOrderItemMapper.purchaseOrderItemList().stream()
-                .filter(i -> poId.equals(i.getPurchaseOrderId())).findFirst().orElse(null);
-    }
-
     private CustomerOrderItem firstOrderItem(Long orderId) {
         return customerOrderItemMapper.orderItemList().stream()
                 .filter(i -> orderId.equals(i.getOrderId())).findFirst().orElse(null);
@@ -4286,6 +4418,10 @@ public class MesWorkflowService {
     }
 
     private Object getDispatchExtra(String dispatchNo, String key) {
+        if (("operatorName".equals(key) || "operator".equals(key)) && supervisorDispatchAudit != null) {
+            var current = supervisorDispatchAudit.reassignedOperator(dispatchNo);
+            if (current != null) return "operator".equals(key) ? current.username() : current.name();
+        }
         return mesRuntimeStore.load().getExtras()
                 .getOrDefault("dispatch:" + dispatchNo, Map.of()).get(key);
     }

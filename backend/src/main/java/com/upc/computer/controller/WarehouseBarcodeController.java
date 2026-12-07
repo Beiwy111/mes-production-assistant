@@ -1,12 +1,17 @@
 package com.upc.computer.controller;
 
 import com.upc.computer.common.Result;
+import com.upc.computer.config.CoreBusinessAccessInterceptor;
+import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.entity.BarcodeRule;
 import com.upc.computer.service.WarehouseBarcodeService;
+import com.upc.computer.service.WarehouseLedgerQuery;
 import com.upc.computer.service.WarehouseLocationService;
 import com.upc.computer.service.WarehouseSlotService;
 import com.upc.computer.service.PurchaseService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -18,6 +23,8 @@ import java.util.Map;
 public class WarehouseBarcodeController {
     @Autowired
     private WarehouseBarcodeService warehouseBarcodeService;
+    @Autowired
+    private WarehouseLedgerQuery ledger;
     @Autowired
     private WarehouseLocationService warehouseLocationService;
     @Autowired
@@ -36,8 +43,11 @@ public class WarehouseBarcodeController {
     }
 
     @GetMapping("/transactions/list")
-    public Result<Object> transactionList() {
-        return Result.success(warehouseBarcodeService.transactionList());
+    public ResponseEntity<Result<List<Map<String, Object>>>> transactionList() {
+        var read = ledger.readPostedTransactions();
+        var response = ResponseEntity.ok().cacheControl(CacheControl.noStore());
+        if (read.serverId() != null) response.header("X-MES-DB-Server-Id", read.serverId().toString());
+        return response.body(Result.success(read.rows()));
     }
 
     @GetMapping("/barcode/rules")
@@ -94,13 +104,14 @@ public class WarehouseBarcodeController {
     }
 
     @PostMapping("/purchase/confirm-arrival")
-    public Result<Void> confirmPurchaseArrival(@RequestBody Map<String, Object> body) {
+    public Result<Void> confirmPurchaseArrival(@RequestBody Map<String, Object> body,
+            @RequestAttribute(CoreBusinessAccessInterceptor.SESSION_ATTRIBUTE) LoginResponse actor) {
         Long purchaseOrderId = body.get("purchaseOrderId") != null
                 ? Long.valueOf(String.valueOf(body.get("purchaseOrderId"))) : null;
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> assignments = body.get("assignments") instanceof List<?> list
                 ? (List<Map<String, Object>>) list : List.of();
-        purchaseService.confirmArrivalWithSlots(purchaseOrderId, assignments);
+        purchaseService.confirmArrivalWithSlots(purchaseOrderId, assignments, actor.getUserId());
         return Result.success();
     }
 }

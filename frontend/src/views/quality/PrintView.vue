@@ -3,9 +3,13 @@
     <div class="page-header">
       <span class="page-title">报表打印</span>
       <span class="page-sub">选择打印类型，预览后点击打印</span>
+      <el-checkbox v-model="historyOnly" class="history-filter" title="显示已判定或已关闭的检验单，以及已完成处置的不良品">仅看历史记录</el-checkbox>
     </div>
 
-    <div class="card-grid">
+    <el-alert v-if="listError" type="error" :closable="false" :title="listError">
+      <el-button link type="primary" @click="loadLists">重新读取</el-button>
+    </el-alert>
+    <div class="card-grid" v-loading="listLoading">
       <div class="print-card" v-for="item in printTypes" :key="item.key" @click="openPreview(item)">
         <div class="card-icon" :style="{ background: item.bg }">{{ item.icon }}</div>
         <div class="card-body">
@@ -29,7 +33,7 @@
           <el-option v-for="r in ncList" :key="r.nonconformingId"
             :label="r.nonconformingNo + ' - ' + (r.defectType||'')" :value="r.nonconformingId" />
         </el-select>
-        <el-button type="primary" size="small" :icon="Printer" @click="doPrint" style="margin-left:auto">
+        <el-button type="primary" size="small" :icon="Printer" :disabled="detailLoading || !!detailError" @click="doPrint" style="margin-left:auto">
           打印
         </el-button>
         <el-button v-if="current?.key==='inspection-report'" type="success" size="small" @click="doExportExcel">
@@ -48,6 +52,7 @@
         </el-button>
       </div>
 
+      <el-alert v-if="detailError" type="warning" :closable="false" :title="detailError" />
       <div id="print-area" class="print-area" v-loading="detailLoading">
         <!-- 质检报告 -->
         <template v-if="current?.key==='inspection-report' && detail">
@@ -70,7 +75,7 @@
               <td class="lbl">产品类别</td><td>{{ detail.inspectionCategoryCn }}</td>
             </tr>
             <tr>
-              <td class="lbl">送检数量</td><td>{{ detail.sampleQuantity }}</td>
+              <td class="lbl">送检批量 / 抽检数</td><td>{{ detail.lotQuantity ?? '未记录' }} / {{ detail.sampleQuantity }}</td>
               <td class="lbl">合格数量</td><td class="pass">{{ detail.qualifiedQuantity }}</td>
             </tr>
             <tr>
@@ -127,7 +132,7 @@
             <thead>
               <tr>
                 <th>质检单号</th><th>物料/产品</th><th>批次</th><th>类别</th>
-                <th>送检</th><th>合格</th><th>不良</th><th>合格率</th><th>状态</th><th>时间</th>
+                <th>抽检数</th><th>合格</th><th>不良</th><th>合格率</th><th>状态</th><th>时间</th>
               </tr>
             </thead>
             <tbody>
@@ -224,11 +229,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { fetchInspectionViews, fetchInspectionDetail, fetchInspectionItems, fetchNonconformingViews } from '@/api/quality'
+import { fetchInspectionViews, fetchInspectionDetail, fetchNonconformingViews, fetchQualityHistoryCatalog, fetchHistoricalInspection } from '@/api/quality'
 import { postRefreshQualityReport } from '@/api/mes'
 import { useUserStore } from '@/stores/user'
 import { APP_TITLE } from '@/constants/brand'
@@ -238,6 +243,12 @@ import { exportInspectionReportPdf } from '@/utils/qualityPdfExport'
 const userStore = useUserStore()
 const route = useRoute()
 const routeCategory = computed(() => route.meta?.category || '')
+const historyOnly = ref(false)
+const listLoading = ref(false)
+const listError = ref('')
+const detailError = ref('')
+let listRequest = 0
+let detailRequest = 0
 
 const inspectionList = ref([])
 const ncList         = ref([])
@@ -286,6 +297,10 @@ function sumOf(list, key) {
 }
 
 async function openPreview(item) {
+  if (listLoading.value || listError.value) return
+  detailRequest++
+  detailLoading.value = false
+  detailError.value = ''
   current.value        = item
   detail.value         = null
   ncDetail.value       = null
@@ -299,17 +314,35 @@ async function openPreview(item) {
 
 async function loadDetail(id) {
   if (!id) return
+  const requestId = ++detailRequest
+  const category = routeCategory.value
+  const row = inspectionList.value.find(r => r.inspectionId === id)
   detailLoading.value = true
+  detail.value = null
+  items.value = []
+  detailError.value = ''
   aiReport.value = null
   try {
-    const [d, it] = await Promise.all([
-      fetchInspectionDetail(id).catch(() => null),
-      fetchInspectionItems(id).catch(() => null)
-    ])
-    const base = inspectionList.value.find(r => r.inspectionId === id) || {}
-    detail.value = { ...base, ...(d ? (d.data ?? d) : {}) }
-    items.value  = it ? (it.data ?? it) : []
-  } finally { detailLoading.value = false }
+    let result
+    if (historyOnly.value || ['PASSED','FAILED','CLOSED'].includes(row?.inspectionStatus)) {
+      result = await fetchHistoricalInspection(category, id)
+    }
+    if (requestId !== detailRequest) return
+    // A decided sheet can be reopened for reinspection while the dialog is open.
+    if (!result?.inspectionId && !historyOnly.value) result = await fetchInspectionDetail(id)
+    if (requestId !== detailRequest) return
+    if (!result?.inspectionId || result.inspectionCategory !== category) {
+      detailError.value = '此检验单已不在当前范围，请重新选择。'
+      await loadLists()
+      return
+    }
+    detail.value = result
+    items.value = result.items || []
+  } catch (error) {
+    if (requestId === detailRequest) detailError.value = error.message || '检验记录读取失败'
+  } finally {
+    if (requestId === detailRequest) detailLoading.value = false
+  }
 }
 
 function loadNcDetail(id) {
@@ -390,32 +423,47 @@ async function doGenerateAi() {
 }
 
 async function loadLists() {
-  const [iv, nv] = await Promise.all([
-    fetchInspectionViews().catch(() => null),
-    fetchNonconformingViews().catch(() => null)
-  ])
+  const requestId = ++listRequest
   const cat = routeCategory.value
-  if (iv) {
-    const all = iv.data ?? iv
-    inspectionList.value = cat ? all.filter(r => r.inspectionCategory === cat) : all
-  }
-  if (nv) {
-    const allNc = nv.data ?? nv
-    ncList.value = cat ? allNc.filter(r => r.inspectionCategory === cat) : allNc
+  listLoading.value = true
+  listError.value = ''
+  try {
+    let inspections, nonconformities
+    if (historyOnly.value) {
+      const catalog = await fetchQualityHistoryCatalog(cat)
+      inspections = catalog.inspections
+      nonconformities = catalog.nonconformities
+    } else {
+      const [all, allNc] = await Promise.all([fetchInspectionViews(), fetchNonconformingViews()])
+      inspections = cat ? all.filter(r => r.inspectionCategory === cat) : all
+      nonconformities = cat ? allNc.filter(r => r.inspectionCategory === cat) : allNc
+    }
+    if (requestId === listRequest) {
+      inspectionList.value = inspections
+      ncList.value = nonconformities
+    }
+  } catch (error) {
+    if (requestId === listRequest) {
+      inspectionList.value = []
+      ncList.value = []
+      listError.value = error.message || '质检报表目录读取失败'
+    }
+  } finally {
+    if (requestId === listRequest) listLoading.value = false
   }
 }
 
-onMounted(loadLists)
-
-watch(routeCategory, () => {
+watch([routeCategory, historyOnly], () => {
   previewVisible.value = false
+  detailRequest++
   loadLists()
-})
+}, { immediate: true })
 </script>
 
 <style scoped>
 .print-page  { padding: 16px; background: #f5f7fa; min-height: 100%; }
 .page-header { margin-bottom: 20px; }
+.history-filter { margin-left: 16px; }
 .page-title  { font-size: 16px; font-weight: 700; color: #2c3e50; display: block; }
 .page-sub    { font-size: 12px; color: #909399; margin-top: 4px; display: block; }
 

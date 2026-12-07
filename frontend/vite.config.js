@@ -37,6 +37,11 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/api/training/events': {
+        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8088',
+        ws: true,
+        rewrite: (path) => path.replace(/^\/api/, '')
+      },
       '/api/assistant-workbench': {
         target: process.env.VITE_ASSISTANT_PROXY_TARGET || 'http://127.0.0.1:18083',
         changeOrigin: true,

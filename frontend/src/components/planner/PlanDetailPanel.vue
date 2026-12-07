@@ -11,7 +11,7 @@
         </div>
         <div class="plan-detail-panel__actions">
           <el-button size="small" :loading="validating" @click="$emit('validate')">冲突校验</el-button>
-          <el-button size="small" @click="$emit('reschedule')">动态重排</el-button>
+          <el-button size="small" :disabled="['已完成','已取消'].includes(plan.status)" @click="$emit('reschedule')">动态重排</el-button>
           <el-button size="small" @click="$emit('copy-version')">复制版本</el-button>
         </div>
       </div>
@@ -104,7 +104,7 @@
         <el-tab-pane label="版本" name="version">
           <el-table :data="history" border size="small" height="100%" class="detail-table">
             <el-table-column prop="versionNo" label="版本" width="72" align="center" />
-            <el-table-column prop="actionType" label="操作" width="100" />
+            <el-table-column label="操作" width="100"><template #default="{row}">{{ row.actionType === 'RESCHEDULE' ? '异常重排' : row.actionType }}</template></el-table-column>
             <el-table-column prop="reason" label="调整原因" min-width="140" show-overflow-tooltip />
             <el-table-column prop="operatorName" label="操作人" width="90" />
             <el-table-column prop="createdAt" label="时间" min-width="140" />

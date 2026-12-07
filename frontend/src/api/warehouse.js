@@ -1,5 +1,13 @@
 import request from '@/utils/request'
 
+const reconcile = (method, data) => request.post('/warehouse/reconciliation/' + method, data, { silent: true })
+export const reconciliationOptions = () => reconcile('options', {})
+export const reconciliationList = filters => reconcile('list', filters)
+export const reconciliationDetail = (scope, page = 1) => reconcile('detail', { scope, page })
+export const registerPhysicalCount = observation => reconcile('count', observation)
+export const materialPlanImpact = id => reconcile('materials/' + id + '/plans', {})
+export const reviewInboundRelease = taskId => reconcile('inbound-review', { taskId })
+
 export function fetchWarehouseInventory() {
   return request.get('/warehouse/inventory/list')
 }

@@ -25,7 +25,7 @@
       <strong>{{ currentTask.workOrderNo || currentTask.workOrderId }}</strong>
       <span>· {{ stageProgressLabel(currentTask) }}</span>
       <span>· 进度 {{ currentTask.completedQty }}/{{ currentTask.planQty }}</span>
-      <StatusBadge :status="currentTask.status" />
+      <StatusBadge :status="currentTask.productionPaused && currentTask.status==='生产中'?'停工中':currentTask.status" />
     </div>
 
     <el-table
@@ -48,7 +48,7 @@
         <template #default="{ row }">{{ progressText(row) }}</template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="90">
-        <template #default="{ row }"><StatusBadge :status="row.status" /></template>
+        <template #default="{ row }"><StatusBadge :status="row.productionPaused && row.status==='生产中'?'停工中':row.status" /></template>
       </el-table-column>
       <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
@@ -80,7 +80,9 @@
       </el-table-column>
     </el-table>
 
-    <div v-if="selected && !canReport && selected.status !== '待质检'" class="opwb__prep">
+    <ProductionTimePanel v-if="selected" :key="selected.id" :dispatch-no="selected.id"
+      :revision="selected.status+'-'+selected.completedQty+'-'+receiptRevision" @loaded="onTiming" @changed="refreshTime" />
+    <div v-if="selected && !canReport && !clock?.paused && selected.status !== '待质检'" class="opwb__prep">
       <el-alert
         type="warning"
         :closable="false"
@@ -120,11 +122,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="8">
-            <el-form-item label="结束时间" required>
+            <el-form-item label="结束时间">
               <el-date-picker
                 v-model="form.endTime"
                 type="datetime"
-                placeholder="选择结束时间"
+                placeholder="留空取提交时间"
                 value-format="YYYY-MM-DD HH:mm:ss"
                 style="width:100%"
               />
@@ -159,6 +161,8 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import ProductionTimePanel from './ProductionTimePanel.vue'
 import { ElMessage } from 'element-plus'
 import { useMesStore } from '@/stores/mes'
 import { useOperatorIdentity } from '@/composables/useOperatorIdentity'
@@ -173,7 +177,10 @@ const props = defineProps({
 })
 
 const mes = useMesStore()
-const { operatorUsername, binding, operatorDisplayName } = useOperatorIdentity()
+const route=useRoute()
+const clock=ref(null)
+function refreshTime(){ mes.hydrateForPage({force:true}).catch(e=>ElMessage.warning(e.message)) }
+const { loginUsername, operatorUsername, binding, operatorDisplayName } = useOperatorIdentity()
 
 const myDispatches = computed(() => mes.myDispatches(operatorUsername.value))
 const activeDispatches = computed(() =>
@@ -186,14 +193,13 @@ const currentTask = computed(() => pickCurrentDispatch(activeDispatches.value, f
 const selected = ref(null)
 const form = reactive({ reportQty: 10, startTime: '', endTime: '', remark: '' })
 const reportSubmitting = ref(false)
-const reportRetry = createWorkReportRetry()
+const reportRetry = createWorkReportRetry(loginUsername.value)
+const receiptRevision=ref(0)
 
-function pad2(n) {
-  return String(n).padStart(2, '0')
-}
-
-function formatDateTime(d) {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+function onTiming(info) {
+  clock.value=info
+  if(info?.dispatchNo===selected.value?.id && !form.startTime && !reportRetry.hasPendingFor(info.dispatchNo))
+    form.startTime=info.suggestedStart?.replace('T',' ') || ''
 }
 
 function resetFormDefaults(task) {
@@ -205,12 +211,10 @@ function resetFormDefaults(task) {
     form.remark = pending.remark || ''
     return
   }
-  const end = new Date()
-  const start = new Date(end.getTime() - 2 * 60 * 60 * 1000)
   const remain = task ? Math.max(1, Number(task.planQty || 0) - Number(task.completedQty || 0)) : 10
   form.reportQty = Math.min(10, remain)
-  form.startTime = formatDateTime(start)
-  form.endTime = formatDateTime(end)
+  form.startTime = clock.value?.dispatchNo===task?.id ? clock.value?.suggestedStart?.replace('T',' ') || '' : ''
+  form.endTime = ''
   form.remark = ''
 }
 
@@ -220,6 +224,8 @@ const remainQty = computed(() => {
 })
 
 function onRowClick(row) {
+  if (!row || selected.value?.id===row.id) return
+  clock.value=null
   selected.value = row
   resetFormDefaults(row)
 }
@@ -231,23 +237,25 @@ watch(
       selected.value = null
       return
     }
-    if (!selected.value || !list.some((d) => d.id === selected.value.id)) {
-      selected.value = pickCurrentDispatch(list, false)
-    }
-    // Snapshot/station/selection changes restore this dispatch's pending payload.
-    if (selected.value) resetFormDefaults(selected.value)
+    const previous=list.find(d=>d.id===selected.value?.id)
+    if(previous){selected.value=previous;return}
+    clock.value=null
+    selected.value=list.find(d=>d.id===route.query.dispatch) || pickCurrentDispatch(list,false)
+    resetFormDefaults(selected.value)
   },
   { immediate: true }
 )
 
 watch(() => props.station?.id, () => {
   const list = activeDispatches.value
-  selected.value = list.length ? pickCurrentDispatch(list, false) : null
+  clock.value=null
+  selected.value = list.find(d=>d.id===route.query.dispatch) || (list.length ? pickCurrentDispatch(list, false) : null)
   if (selected.value) resetFormDefaults(selected.value)
 })
 
 const canReport = computed(() =>
   selected.value
+  && !(clock.value?.dispatchNo===selected.value.id ? clock.value.paused || clock.value.quantitiesMatch===false : selected.value.productionPaused)
   && DISPATCH_REPORTABLE.includes(selected.value.status)
   && selected.value.completedQty < selected.value.planQty
 )
@@ -316,6 +324,7 @@ function canSubmitQc(row) {
 }
 
 function progressText(row) {
+  if (row.productionPaused) return '停工中'
   if (row.completedQty < row.planQty) return '生产中'
   if (row.finalProductionStep || row.processStep === '返修') return '可提交质检'
   return '工序完成'
@@ -323,11 +332,11 @@ function progressText(row) {
 
 async function submit() {
   if (!selected.value || reportSubmitting.value) return
-  if (!form.startTime || !form.endTime) {
-    ElMessage.warning('请填写开始时间和结束时间')
+  if (!form.startTime) {
+    ElMessage.warning('请填写实际报工开始时间')
     return
   }
-  if (new Date(form.endTime) <= new Date(form.startTime)) {
+  if (form.endTime && new Date(form.endTime) <= new Date(form.startTime)) {
     ElMessage.warning('结束时间须晚于开始时间')
     return
   }
@@ -346,10 +355,12 @@ async function submit() {
     )
     if (rpt) {
       reportRetry.complete(payload.requestId)
+      receiptRevision.value++
       ElMessage.success('报工已提交')
       const updated = mes.dispatches.find((d) => d.id === dispatchId)
       if (updated && activeDispatches.value.some((d) => d.id === dispatchId)) {
         selected.value = updated
+        clock.value=null
         resetFormDefaults(updated)
       } else {
         selected.value = updated || null

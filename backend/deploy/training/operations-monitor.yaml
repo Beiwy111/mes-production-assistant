@@ -1,0 +1,32 @@
+x-monitor-app: &monitor-app
+  MES_TRAINING_METRICS_ENABLED: "true"
+  MES_TRAINING_MONITORING_ENABLED: "true"
+  MES_TRAINING_MONITORING_URL: http://operations-monitor:29095
+  MES_TRAINING_MONITORING_TOKEN: ${OPS_MONITOR_TOKEN:?Provide a private monitoring token}
+services:
+  mes-a:
+    environment: *monitor-app
+  mes-b:
+    environment: *monitor-app
+  operations-monitor:
+    profiles: [apps]
+    build: ../../services/operations-monitor
+    environment:
+      OPS_BIND: 0.0.0.0
+      OPS_PORT: "29095"
+      OPS_INTERVAL_SECONDS: ${OPS_INTERVAL_SECONDS:-10}
+      OPS_OPEN_AFTER: ${OPS_OPEN_AFTER:-2}
+      OPS_CLOSE_AFTER: ${OPS_CLOSE_AFTER:-2}
+      OPS_MONITOR_TOKEN: ${OPS_MONITOR_TOKEN:?Provide a private monitoring token}
+      OPS_NODES: '[{"node":"mes-a","url":"http://mes-a:8088"},{"node":"mes-b","url":"http://mes-b:8088"}]'
+      OPS_LOG_SOURCES: '[{"kind":"mes","node":"mes-a","path":"/logs/a/mes.log"},{"kind":"mes","node":"mes-b","path":"/logs/b/mes.log"},{"kind":"graph","node":"graph-sync","path":"/logs/graph/graph-sync.jsonl"}]'
+    volumes:
+      - operations-history:/data
+      - mes-a-logs:/logs/a:ro
+      - mes-b-logs:/logs/b:ro
+      - operations-graph-logs:/logs/graph:ro
+    mem_limit: 160m
+    restart: unless-stopped
+volumes:
+  operations-history:
+  operations-graph-logs:

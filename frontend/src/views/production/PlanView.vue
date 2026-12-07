@@ -99,7 +99,7 @@
                   <template #default="{ row }">
                     <el-button v-if="row.status === '草稿'" link type="primary" size="small" @click.stop="publish(row)">待提交</el-button>
                     <el-button v-if="row.status === '待提交'" link type="primary" size="small" @click.stop="submit(row)">提交</el-button>
-                    <el-button link type="primary" size="small" @click.stop="reschedulePlan(row)">重排</el-button>
+                    <el-button link type="primary" size="small" :disabled="['已完成','已取消'].includes(row.status)" @click.stop="reschedulePlan(row)">重排</el-button>
                     <el-button link type="primary" size="small" @click.stop="copyPlan(row)">版本</el-button>
                   </template>
                 </el-table-column>
@@ -165,6 +165,8 @@
     </div>
 
     <ManualPlanWizard v-model="manualVisible" :default-order-id="manualOrderId" @success="onPlanSaved" />
+    <PlanRescheduleDialog v-if="rescheduleNo" :key="rescheduleNo" :plan-no="rescheduleNo"
+      @close="rescheduleNo = ''" @confirmed="onRescheduled" />
 
     <el-dialog
       v-model="planDetailVisible"
@@ -208,6 +210,7 @@ import { navigateToSmartScheduling } from '@/composables/usePlannerAgent'
 import ManualPlanWizard from '@/components/mes/ManualPlanWizard.vue'
 import PlanGanttChart from '@/components/planner/PlanGanttChart.vue'
 import PlanDetailPanel from '@/components/planner/PlanDetailPanel.vue'
+import PlanRescheduleDialog from '@/components/planner/PlanRescheduleDialog.vue'
 import {
   fetchOrderPlanningContext,
   postCopyProductionPlan,
@@ -268,6 +271,7 @@ const planHistory = ref([])
 const selectedOrderContext = ref(null)
 const manualVisible = ref(false)
 const manualOrderId = ref('')
+const rescheduleNo = ref('')
 
 const planDetailDialogTitle = computed(() => {
   if (!selectedPlan.value) return '生产计划详情'
@@ -459,10 +463,10 @@ async function validatePlanRow(row, { silent = true } = {}) {
   }
 }
 
-async function refresh() {
+async function refresh(force = false) {
   tableLoading.value = true
   try {
-    await mes.hydrateForPage()
+    await mes.hydrateForPage({ force: force === true })
     await loadSchedules(mes.plans, true)
     const orderIds = mes.pendingPlanOrders.map((o) => o.id)
     await prefetchOrderContexts(orderIds)
@@ -601,9 +605,14 @@ function openManual(orderId) {
 }
 
 function reschedulePlan(row) {
-  if (!row) return
-  manualOrderId.value = row.orderId || row.orderNo
-  manualVisible.value = true
+  if (row) rescheduleNo.value = row.id
+}
+
+async function onRescheduled() {
+  rescheduleNo.value = ''
+  conflictMap.value = {}
+  orderContextMap.value = {}
+  await refresh(true)
 }
 
 async function publish(row) {

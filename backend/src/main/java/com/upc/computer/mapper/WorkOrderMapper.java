@@ -12,6 +12,17 @@ public interface WorkOrderMapper {
     @Select("SELECT * FROM work_order WHERE work_order_id=#{workOrderId} FOR UPDATE")
     WorkOrder lockById(Long workOrderId);
 
+    /** Original-lot release and repair completion can arrive in either order. Only change the status. */
+    @Update("""
+            UPDATE work_order w SET status='COMPLETED', updated_at=CURRENT_TIMESTAMP
+            WHERE w.work_order_id=#{id} AND w.status IN ('QC_PENDING','PRODUCING','RUNNING')
+              AND w.planned_quantity>0 AND w.qualified_quantity>=w.planned_quantity
+              AND EXISTS (SELECT 1 FROM dispatch_task d WHERE d.work_order_id=w.work_order_id
+                          GROUP BY d.work_order_id
+                          HAVING COUNT(*)=COUNT(CASE WHEN d.status='COMPLETED' THEN 1 END))
+            """)
+    int completeIfFullyReleased(Long id);
+
     // 查询所有工单
     @Select("SELECT work_order_id, work_order_no, plan_id, plan_item_id, material_id, route_id, planned_quantity, completed_quantity, qualified_quantity, unqualified_quantity, planned_start_time, planned_end_time, actual_start_time, actual_end_time, status, created_by, released_by, released_at, remark, created_at, updated_at FROM work_order ORDER BY created_at DESC, work_order_id DESC")
     public ArrayList<WorkOrder> workOrderList();

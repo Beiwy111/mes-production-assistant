@@ -10,6 +10,14 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface InventoryMapper {
+    @Select("SELECT * FROM inventory WHERE inventory_id=#{id} FOR UPDATE")
+    Inventory lockById(Long id);
+    @Select("SELECT * FROM inventory WHERE material_id=#{material} AND inventory_status='NORMAL' AND quantity_available>=#{qty} ORDER BY inventory_id LIMIT 1 FOR UPDATE")
+    Inventory lockAvailable(@Param("material") Long material,@Param("qty") BigDecimal qty);
+
+    @Select("SELECT * FROM inventory WHERE material_id=#{material} AND inventory_status='NORMAL' AND quantity_available>0 " +
+            "AND (#{batch} IS NULL OR batch_no=#{batch}) ORDER BY inventory_id FOR UPDATE")
+    List<Inventory> lockShipmentStock(@Param("material") Long material, @Param("batch") String batch);
 
     @Select("SELECT i.inventory_id, i.material_id, " +
             "m.material_code, m.material_name, m.unit, m.safety_stock, " +

@@ -15,6 +15,7 @@ import com.upc.computer.service.MesWorkflowService;
 import com.upc.computer.service.InspectionRoundHistory;
 import com.upc.computer.service.InspectionRoundHistory.Event;
 import com.upc.computer.service.QualityService;
+import com.upc.computer.service.QualityTraceEvidence;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,8 +33,10 @@ public class QualityServiceImpl implements QualityService {
     @Autowired private QualityInspectionItemMapper itemMapper;
     @Autowired private MaterialMapper materialMapper;
     @Autowired private WorkOrderMapper workOrderMapper;
+    @Autowired private com.upc.computer.mapper.UserMapper users;
     @Autowired private MesWorkflowService mesWorkflowService;
     @Autowired private InspectionRoundHistory history;
+    @Autowired private QualityTraceEvidence traceEvidence;
     @Autowired(required=false) private com.upc.computer.training.events.TrainingEvents trainingEvents;
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -80,8 +83,15 @@ public class QualityServiceImpl implements QualityService {
     // ── 视图查询 ──────────────────────────────────────────────
     @Override @Transactional(readOnly=true)
     public List<Map<String, Object>> listInspectionViews() {
-        List<Map<String, Object>> list = inspectionMapper.listInspectionViews();
-        suppressSupersededPendingViews(list);
+        return enrichInspectionViews(inspectionMapper.listInspectionViews());
+    }
+
+    @Override
+    public List<Map<String, Object>> listHistoricalInspectionViews(String category) {
+        return enrichInspectionViews(inspectionMapper.listHistoricalInspectionViews(category));
+    }
+
+    private List<Map<String, Object>> enrichInspectionViews(List<Map<String, Object>> list) {
         Map<String,Integer> quantities=mesWorkflowService.inspectionSubmitQuantities(list.stream().map(row->str(row,"inspectionNo")).toList());
         Map<Long,Material> materials=new HashMap<>();Map<Long,WorkOrder> workOrders=new HashMap<>();
         list.forEach(row -> {
@@ -95,7 +105,15 @@ public class QualityServiceImpl implements QualityService {
 
     @Override
     public Map<String, Object> getInspectionDetail(Long inspectionId) {
-        Map<String, Object> view = inspectionMapper.getInspectionDetailView(inspectionId);
+        return inspectionDetail(inspectionMapper.getInspectionDetailView(inspectionId), inspectionId);
+    }
+
+    @Override
+    public Map<String, Object> getHistoricalInspectionDetail(String category, long inspectionId) {
+        return inspectionDetail(inspectionMapper.getHistoricalInspectionDetail(category, inspectionId), inspectionId);
+    }
+
+    private Map<String, Object> inspectionDetail(Map<String, Object> view, long inspectionId) {
         if (view == null) return Collections.emptyMap();
         enrichInspection(view);
         enrichMaterial(view);
@@ -124,7 +142,15 @@ public class QualityServiceImpl implements QualityService {
 
     @Override
     public List<Map<String, Object>> listNonconformingViews() {
-        List<Map<String, Object>> list = nonconformingMapper.listNonconformingViews();
+        return enrichNonconformingViews(nonconformingMapper.listNonconformingViews());
+    }
+
+    @Override
+    public List<Map<String, Object>> listCompletedNonconformingViews(String category) {
+        return enrichNonconformingViews(nonconformingMapper.listCompletedNonconformingViews(category));
+    }
+
+    private List<Map<String, Object>> enrichNonconformingViews(List<Map<String, Object>> list) {
         list.forEach(row -> {
             row.put("severityCn",     severityCn(str(row,"severity")));
             row.put("handleStatusCn", handleStatusCn(str(row,"handleStatus")));
@@ -136,10 +162,12 @@ public class QualityServiceImpl implements QualityService {
     @Override
     public List<Map<String, Object>> listRecheckViews() {
         List<Map<String, Object>> list = inspectionMapper.listRecheckViews();
+        var lots=mesWorkflowService.inspectionSubmitQuantities(list.stream().map(r->str(r,"inspectionNo")).toList());
         list.forEach(row -> {
             enrichInspection(row);
             enrichMaterial(row);
             enrichWorkOrder(row);
+            enrichSubmitQty(row,lots);
         });
         return list;
     }
@@ -312,9 +340,10 @@ public class QualityServiceImpl implements QualityService {
     public QualityInspection passInspection(Long id, String remark, String operator,
                                             Integer sampleQty, Integer qualifiedQty, Integer unqualifiedQty) {
         QualityInspection i = history.beforeWrite(id);
-        if ("CLOSED".equals(i.getInspectionStatus())) throw new BusinessException("质检单已关闭");
+        if (!"PENDING".equals(i.getInspectionStatus())) throw new BusinessException(409,"该检验已作判定，请使用复检流程");
         Event decision = history.decisionEvent(i);
         applySamplingQuantities(i, sampleQty, qualifiedQty, unqualifiedQty, true);
+        validateDecisionQuantities(i);
         int unqual = i.getUnqualifiedQuantity() != null ? i.getUnqualifiedQuantity().intValue() : 0;
         if (unqual > 0) {
             ensureNonconformingRegistered(i, "外观缺陷",
@@ -325,7 +354,6 @@ public class QualityServiceImpl implements QualityService {
         i.setInspectedAt(LocalDateTime.now()); i.setRemark(remark); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(id, decision, operator);
-        closeSupersededPendingInspections(i);
         mesWorkflowService.afterInspectionPassed(i, operator, "quality");
         publishInspectionChange(i);
         return i;
@@ -335,7 +363,7 @@ public class QualityServiceImpl implements QualityService {
     public QualityInspection failInspection(Long id, String defectType, String defectReason,
                                             BigDecimal qty, String severity, String remark, String operator) {
         QualityInspection i = history.beforeWrite(id);
-        if ("CLOSED".equals(i.getInspectionStatus())) throw new BusinessException("质检单已关闭");
+        if (!"PENDING".equals(i.getInspectionStatus())) throw new BusinessException(409,"该检验已作判定，请使用复检流程");
         Event decision = history.decisionEvent(i);
         BigDecimal defectQty = qty != null && qty.signum() > 0 ? qty : BigDecimal.ONE;
         if (i.getUnqualifiedQuantity() == null || i.getUnqualifiedQuantity().signum() <= 0) {
@@ -346,6 +374,7 @@ public class QualityServiceImpl implements QualityService {
             int unqual = i.getUnqualifiedQuantity().intValue();
             i.setQualifiedQuantity(BigDecimal.valueOf(Math.max(0, sample - unqual)));
         }
+        validateDecisionQuantities(i);
         i.setInspectionStatus("FAILED"); i.setInspectionResult("UNQUALIFIED");
         i.setInspectedAt(LocalDateTime.now()); i.setRemark(remark); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
@@ -375,15 +404,14 @@ public class QualityServiceImpl implements QualityService {
         QualityInspection i = history.beforeWrite(id);
         if (!"RECHECK_REQUIRED".equals(i.getInspectionStatus()))
             throw new BusinessException("仅需复检状态可执行复检通过");
-        int qualQty = resolveQualifiedQty(i);
-        i.setQualifiedQuantity(BigDecimal.valueOf(qualQty));
+        i.setQualifiedQuantity(i.getSampleQuantity());
         i.setUnqualifiedQuantity(BigDecimal.ZERO);
+        validateDecisionQuantities(i);
         i.setInspectionStatus("PASSED"); i.setInspectionResult("QUALIFIED");
         i.setInspectedAt(LocalDateTime.now()); i.setRemark(remark); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(id, Event.RECHECK_PASSED, operator);
-        closeSupersededPendingInspections(i);
-        completeNonconformingForInspection(i.getInspectionId(), "REWORK", remark);
+        completeRecheckDispositions(i.getInspectionId(), remark);
         mesWorkflowService.afterInspectionPassed(i, operator, "quality");
         publishInspectionChange(i);
         return i;
@@ -395,12 +423,18 @@ public class QualityServiceImpl implements QualityService {
         QualityInspection i = history.beforeWrite(id);
         if (!"RECHECK_REQUIRED".equals(i.getInspectionStatus()))
             throw new BusinessException("仅需复检状态可执行复检不通过");
+        BigDecimal bad=qty==null?BigDecimal.ONE:qty;
+        if(bad.signum()<=0 || i.getSampleQuantity()==null || bad.compareTo(i.getSampleQuantity())>0)
+            throw new BusinessException(400,"复检不合格数量须在本次抽检范围内");
+        i.setUnqualifiedQuantity(bad);
+        i.setQualifiedQuantity(i.getSampleQuantity().subtract(bad));
+        validateDecisionQuantities(i);
         i.setInspectionStatus("FAILED"); i.setInspectionResult("UNQUALIFIED");
         i.setInspectedAt(LocalDateTime.now()); i.setRemark(remark); i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(id, Event.RECHECK_FAILED, operator);
-        completeNonconformingForInspection(i.getInspectionId(), "SCRAP", remark);
-        ensureNonconformingRegistered(i, defectType, defectReason, qty, severity, operator);
+        completeRecheckDispositions(i.getInspectionId(), remark);
+        insertDefect(i,defectType,defectReason,bad,severity);
         publishInspectionChange(i);
         return i;
     }
@@ -420,10 +454,19 @@ public class QualityServiceImpl implements QualityService {
     public NonconformingProduct handleNonconforming(Long ncId, String handleMethod, String remark, String operator) {
         NonconformingProduct nc = nonconformingMapper.getNonconformingById(ncId);
         if (nc == null) throw new BusinessException("不合格品记录不存在");
+        var inspection=nc.getInspectionId()==null?null:history.beforeWrite(nc.getInspectionId());
+        nc=nonconformingMapper.lockById(ncId);
+        if(nc==null)throw new BusinessException(409,"不合格品记录已变化");
         if ("DONE".equals(nc.getHandleStatus()) || "COMPLETED".equals(nc.getHandleStatus())) {
             throw new BusinessException("该不良品已处置完成");
         }
         String method = normalizeHandleMethod(handleMethod);
+        if("REWORK".equals(method) && inspection!=null && traceEvidence!=null && traceEvidence.installed()) {
+            if(remark==null || remark.isBlank() || remark.length()>500)throw new BusinessException(400,"请填写 1 至 500 字返修处置说明");
+            boolean follow=List.of("FAILED","RECHECK_REQUIRED").contains(inspection.getInspectionStatus());
+            traceEvidence.recordRepair(nc,inspection,null,follow,operator,remark.strip());
+            if("FAILED".equals(inspection.getInspectionStatus())) requireRecheck(inspection.getInspectionId(),remark,operator);
+        }
         if ("RECHECK".equals(method)) {
             if (nc.getInspectionId() == null) {
                 throw new BusinessException("该不良品未关联质检单，无法发起复检");
@@ -450,9 +493,8 @@ public class QualityServiceImpl implements QualityService {
         if (mat == null) throw new BusinessException("物料不存在");
         if (!"RAW".equals(mat.getMaterialType())) throw new BusinessException("仅支持原材料来料检验");
         if (batchNo == null || batchNo.isBlank()) throw new BusinessException("批次号不能为空");
-        int lot = lotQuantity > 0 ? lotQuantity : 1;
-        int sample = sampleQuantity > 0 ? sampleQuantity : Math.max(1, (int) Math.ceil(lot * 0.1));
-        if (sample > lot) sample = lot;
+        int lot=lotQuantity, sample=sampleQuantity;
+        if(lot<=0 || sample<=0 || sample>lot)throw new BusinessException(400,"请填写实际来料批量及不超过批量的抽检数");
 
         QualityInspection qi = new QualityInspection();
         qi.setInspectionNo("QI" + System.currentTimeMillis());
@@ -465,10 +507,15 @@ public class QualityServiceImpl implements QualityService {
         qi.setUnqualifiedQuantity(BigDecimal.ZERO);
         qi.setInspectionStatus("PENDING");
         qi.setInspectionResult("PENDING");
+        var inspector=users.getUserByUsername(operator);
+        if(inspector==null)throw new BusinessException(403,"无法核对登记质检员");
+        qi.setInspectorId(inspector.getUserId());
+        qi.setInspectedAt(LocalDateTime.now());
         qi.setRemark("来料批次 " + lot + " 件，抽检 " + sample + " 件");
         qi.setCreatedAt(LocalDateTime.now());
         qi.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.insertInspection(qi);
+        if(traceEvidence!=null)traceEvidence.recordLot(qi,lot,"INCOMING");
         history.append(qi.getInspectionId(), Event.OPENED, operator);
         return qi;
     }
@@ -480,7 +527,9 @@ public class QualityServiceImpl implements QualityService {
             throw new BusinessException("当前状态不可修改抽样数据");
         }
         if (sampleQty <= 0) throw new BusinessException("抽样数量须大于 0");
-        if (qualifiedQty + unqualifiedQty > sampleQty) {
+        int lot=mesWorkflowService.inspectionSubmitQty(i.getInspectionNo());
+        if(lot>0 && sampleQty>lot)throw new BusinessException(400,"抽检数量超过已登记批量");
+        if (qualifiedQty<0 || unqualifiedQty<0 || (long)qualifiedQty + unqualifiedQty > sampleQty) {
             throw new BusinessException("合格数与不良数之和不能超过抽样数");
         }
         i.setSampleQuantity(BigDecimal.valueOf(sampleQty));
@@ -489,7 +538,7 @@ public class QualityServiceImpl implements QualityService {
         i.setUpdatedAt(LocalDateTime.now());
         inspectionMapper.updateInspection(i);
         history.append(inspectionId, Event.SAMPLING_UPDATED, operator);
-        if (unqualifiedQty > 0) {
+        if (unqualifiedQty > 0 && "PENDING".equals(i.getInspectionStatus())) {
             ensureNonconformingRegistered(i, "外观缺陷",
                     "成品质检抽检发现 " + unqualifiedQty + " 台不合格",
                     BigDecimal.valueOf(unqualifiedQty), "GENERAL", operator);
@@ -498,6 +547,13 @@ public class QualityServiceImpl implements QualityService {
     }
 
     // ── 内部工具 ──────────────────────────────────────────────
+    private void validateDecisionQuantities(QualityInspection i) {
+        BigDecimal sample=i.getSampleQuantity(),good=i.getQualifiedQuantity(),bad=i.getUnqualifiedQuantity();
+        int lot=mesWorkflowService.inspectionSubmitQty(i.getInspectionNo());
+        if(sample==null || sample.signum()<=0 || good==null || bad==null || good.signum()<0 || bad.signum()<0
+                || good.add(bad).compareTo(sample)!=0 || (lot>0 && sample.compareTo(BigDecimal.valueOf(lot))>0))
+            throw new BusinessException(400,"判定前请核对抽检、合格、不合格数量及批次上限");
+    }
     private int resolveQualifiedQty(QualityInspection inspection) {
         int qual = inspection.getQualifiedQuantity() != null
                 ? inspection.getQualifiedQuantity().intValue() : 0;
@@ -548,6 +604,9 @@ public class QualityServiceImpl implements QualityService {
             nonconformingMapper.updateNonconforming(nc);
             return;
         }
+        insertDefect(insp,defectType,defectReason,defectQty,severity);
+    }
+    private void insertDefect(QualityInspection insp,String defectType,String defectReason,BigDecimal defectQty,String severity) {
         NonconformingProduct nc = new NonconformingProduct();
         nc.setNonconformingNo("NC" + System.currentTimeMillis());
         nc.setInspectionId(insp.getInspectionId());
@@ -567,13 +626,12 @@ public class QualityServiceImpl implements QualityService {
         nonconformingMapper.insertNonconforming(nc);
     }
 
-    private void completeNonconformingForInspection(Long inspectionId, String handleMethod, String remark) {
+    private void completeRecheckDispositions(Long inspectionId, String remark) {
         if (inspectionId == null) return;
         LocalDateTime now = LocalDateTime.now();
         for (NonconformingProduct nc : nonconformingMapper.listByInspectionId(inspectionId)) {
             if ("COMPLETED".equals(nc.getHandleStatus()) || "DONE".equals(nc.getHandleStatus())) continue;
-            if ("PENDING".equals(nc.getHandleStatus()) || "PROCESSING".equals(nc.getHandleStatus())) {
-                nc.setHandleMethod(handleMethod != null ? handleMethod : nc.getHandleMethod());
+            if ("PROCESSING".equals(nc.getHandleStatus()) && "RECHECK".equals(nc.getHandleMethod())) {
                 nc.setHandleStatus("COMPLETED");
                 nc.setHandledAt(now);
                 if (remark != null && !remark.isBlank()) nc.setRemark(remark);
@@ -593,51 +651,6 @@ public class QualityServiceImpl implements QualityService {
         };
     }
 
-    /** 同工单已有通过记录时，其余待检/需复检单不再出现在待检列表 */
-    private void suppressSupersededPendingViews(List<Map<String, Object>> list) {
-        Set<Long> passedWorkOrders = new HashSet<>();
-        for (Map<String, Object> row : list) {
-            if (!"FINISHED_PRODUCT".equals(str(row, "inspectionCategory"))) continue;
-            Long woId = toLong(row.get("workOrderId"));
-            if (woId != null && "PASSED".equals(str(row, "inspectionStatus"))) {
-                passedWorkOrders.add(woId);
-            }
-        }
-        if (passedWorkOrders.isEmpty()) return;
-        for (Map<String, Object> row : list) {
-            if (!"FINISHED_PRODUCT".equals(str(row, "inspectionCategory"))) continue;
-            Long woId = toLong(row.get("workOrderId"));
-            if (woId == null || !passedWorkOrders.contains(woId)) continue;
-            String st = str(row, "inspectionStatus");
-            if ("PENDING".equals(st) || "RECHECK_REQUIRED".equals(st)) {
-                row.put("inspectionStatus", "CLOSED");
-            }
-        }
-    }
-
-    /** 质检通过后关闭同工单下其余待检/需复检单，避免待检列表重复出现 */
-    private void closeSupersededPendingInspections(QualityInspection passed) {
-        if (passed.getWorkOrderId() == null) return;
-        LocalDateTime now = LocalDateTime.now();
-        for (QualityInspection other : inspectionMapper.inspectionList()) {
-            if (passed.getInspectionId().equals(other.getInspectionId())) continue;
-            if (!passed.getWorkOrderId().equals(other.getWorkOrderId())) continue;
-            if (!"FINISHED_PRODUCT".equals(other.getInspectionCategory())) continue;
-            String st = other.getInspectionStatus();
-            if (!"PENDING".equals(st) && !"RECHECK_REQUIRED".equals(st)) continue;
-            other = history.beforeWrite(other.getInspectionId());
-            if (!Objects.equals(passed.getWorkOrderId(), other.getWorkOrderId())
-                    || !"FINISHED_PRODUCT".equals(other.getInspectionCategory())
-                    || !List.of("PENDING", "RECHECK_REQUIRED").contains(other.getInspectionStatus())) continue;
-            String note = "同工单质检单 " + passed.getInspectionNo() + " 已通过，本单自动关闭";
-            other.setInspectionStatus("CLOSED");
-            other.setRemark(other.getRemark() != null && !other.getRemark().isBlank()
-                    ? other.getRemark() + "；" + note : note);
-            other.setUpdatedAt(now);
-            inspectionMapper.updateInspection(other);
-            history.append(other.getInspectionId(), Event.AUTO_CLOSED, null);
-        }
-    }
 
     private static Long toLong(Object v) {
         if (v == null) return null;
@@ -687,10 +700,8 @@ public class QualityServiceImpl implements QualityService {
     private void enrichSubmitQty(Map<String, Object> row,Map<String,Integer> quantities) {
         String inspectionNo = str(row, "inspectionNo");
         int submitQty = quantities==null?mesWorkflowService.inspectionSubmitQty(inspectionNo):quantities.getOrDefault(inspectionNo,0);
-        int sample = intVal(row.get("sampleQuantity"));
-        int lot = submitQty > 0 ? submitQty : sample;
-        row.put("submitQty", lot);
-        row.put("lotQuantity", lot);
+        row.put("submitQty", submitQty>0?submitQty:null);
+        row.put("lotQuantity",submitQty>0?submitQty:null);
     }
 
     private void enrichWorkOrder(Map<String, Object> row) {

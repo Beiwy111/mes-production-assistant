@@ -24,10 +24,13 @@ public class CommandCenterService {
 
     @Transactional(readOnly=true)
     public Map<String,Object> snapshot() {
-        var data=aggregate(mapper.orders(),mapper.customers(),mapper.deliveries(),LocalDate.now(ZoneId.of("Asia/Shanghai")));
+        var now=OffsetDateTime.now(ZoneId.of("Asia/Shanghai"));
+        var today=now.toLocalDate();
+        var data=aggregate(mapper.orders(),mapper.customers(),mapper.deliveries(),today);
+        data.put("todayHandoffs",mapper.todayHandoffs(today.atStartOfDay(),today.plusDays(1).atStartOfDay()));
         // The old dashboard snapshot can seed demo metrics. This overview path only reads business data.
         data.put("production",Map.of("productionOverview",production.buildReadOnlyProductionOverview()));
-        data.put("refreshTime",OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).toString());
+        data.put("refreshTime",now.toString());
         if(originName!=null && !originName.isBlank() && originLongitude>=73 && originLongitude<=136 && originLatitude>=3 && originLatitude<=54)
             data.put("origin",Map.of("name",originName,"longitude",originLongitude,"latitude",originLatitude));
         return data;

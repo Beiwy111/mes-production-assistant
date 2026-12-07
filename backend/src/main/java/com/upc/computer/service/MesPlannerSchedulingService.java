@@ -29,7 +29,7 @@ public class MesPlannerSchedulingService {
 
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    private static final double SHIFT_HOURS = 16.0;
+    static final double SHIFT_HOURS = 16.0;
 
     @Autowired
     private MesPlannerAgentService plannerAgentService;
@@ -1258,7 +1258,7 @@ public class MesPlannerSchedulingService {
         return c;
     }
 
-    private String nextPlanNo() {
+    String nextPlanNo() {
         String prefix = "PP" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
         int max = productionPlanMapper.planList().stream()
                 .map(ProductionPlan::getPlanNo)
@@ -1274,7 +1274,7 @@ public class MesPlannerSchedulingService {
         return prefix + String.format("%03d", max + 1);
     }
 
-    private String nextVersion(String current) {
+    static String nextVersion(String current) {
         if (current == null || !current.startsWith("V")) {
             return "V2";
         }

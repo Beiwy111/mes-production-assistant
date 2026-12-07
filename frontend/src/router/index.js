@@ -24,6 +24,7 @@ const dashboardRoutes = [
 
 const businessRoutes = [
   { path: 'system/user', component: () => import('@/views/system/UserView.vue'), meta: { title: '用户管理' } },
+  { path: 'system/operations', component: () => import('@/views/system/operations/OperationsView.vue'), meta: { title: '运行监控', roleKey: 'admin' } },
   { path: 'system/role', component: () => import('@/views/system/RoleView.vue'), meta: { title: '角色管理' } },
   { path: 'system/permission', component: () => import('@/views/system/PermissionView.vue'), meta: { title: '权限管理' } },
   { path: 'system/menu', component: () => import('@/views/system/MenuView.vue'), meta: { title: '菜单管理' } },

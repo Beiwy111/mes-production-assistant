@@ -57,7 +57,8 @@
             <el-descriptions-item label="物料">{{ selected.materialName||'-' }}</el-descriptions-item>
             <el-descriptions-item label="批次">{{ selected.batchNo }}</el-descriptions-item>
             <el-descriptions-item label="检验类型">{{ selected.inspectionTypeCn }}</el-descriptions-item>
-            <el-descriptions-item label="送检数">{{ selected.sampleQuantity }}</el-descriptions-item>
+            <el-descriptions-item label="送检批量">{{ selected.lotQuantity ?? '未记录' }}</el-descriptions-item>
+            <el-descriptions-item label="上次抽检数">{{ selected.sampleQuantity }}</el-descriptions-item>
             <el-descriptions-item label="上次不良数">
               <span style="color:#f56c6c;font-weight:700">{{ selected.unqualifiedQuantity }}</span>
             </el-descriptions-item>
@@ -94,6 +95,7 @@
         <div class="qc-section">
           <div class="qc-section__title">复检判定</div>
           <el-form label-width="80px" size="small">
+            <el-form-item label="本轮抽检"><el-input-number v-model="form.sample" :min="1" :max="selected.lotQuantity ?? undefined" /></el-form-item>
             <el-form-item label="备注">
               <el-input v-model="form.remark" type="textarea" rows="2" placeholder="可选，填写复检说明" />
             </el-form-item>
@@ -121,7 +123,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="不良数量" required>
-          <el-input-number v-model="failForm.defectQuantity" :min="1" style="width:130px" />
+          <el-input-number v-model="failForm.defectQuantity" :min="1" :max="form.sample" style="width:130px" />
         </el-form-item>
         <el-form-item label="严重程度">
           <el-select v-model="failForm.severity" style="width:100%">
@@ -160,7 +162,7 @@ const acting = ref(false)
 const failDialog = ref(false)
 const keyword = ref('')
 const categoryFilter = ref('')
-const form = reactive({ remark: '' })
+const form = reactive({ remark: '', sample:1 })
 
 const routeCategory = computed(() => route.meta?.category || '')
 categoryFilter.value = routeCategory.value
@@ -193,24 +195,29 @@ function defectTagType(l){ return { MINOR:'', MAJOR:'warning', CRITICAL:'danger'
 async function loadData() {
   loading.value = true
   const res = await fetchRecheckViews().catch(() => null)
-  if (res) list.value = res.data ?? res
+  if (res) {
+    list.value = res.data ?? res
+    const focus=list.value.find(r=>String(r.inspectionId)===String(route.query.inspectionId))
+    if(focus){categoryFilter.value=focus.inspectionCategory;await onSelect(focus)}
+  }
   loading.value = false
 }
 
 async function onSelect(row) {
   selected.value = row
   form.remark = ''
+  form.sample = Number(row?.sampleQuantity) || 1
   items.value = []
   if (!row) return
   const it = await fetchInspectionItems(row.inspectionId).catch(() => null)
-  if (it) items.value = it.data ?? it
+  if (it && selected.value?.inspectionId===row.inspectionId) items.value = it.data ?? it
 }
 
 async function doRecheckPass() {
   await ElMessageBox.confirm('确认复检通过？', '复检通过', { type: 'success' })
   acting.value = true
   try {
-    await recheckPass({ inspectionId: selected.value.inspectionId, remark: form.remark, operator: userStore.userInfo?.username })
+    await recheckPass({ inspectionId: selected.value.inspectionId, sampleQuantity:form.sample, remark: form.remark, operator: userStore.userInfo?.username })
     ElMessage.success('复检通过，工单已更新')
     await loadData()
     selected.value = null
@@ -230,7 +237,7 @@ async function doRecheckFail() {
   if (!failForm.defectReason.trim()) { ElMessage.warning('请填写不良原因'); return }
   acting.value = true
   try {
-    await recheckFail({ inspectionId: selected.value.inspectionId, ...failForm, operator: userStore.userInfo?.username })
+    await recheckFail({ inspectionId: selected.value.inspectionId, sampleQuantity:form.sample, ...failForm, operator: userStore.userInfo?.username })
     ElMessage.warning('复检不通过，已更新不良品记录')
     failDialog.value = false
     await loadData()

@@ -13,7 +13,11 @@ class QualityListReadCostTest {
         ReflectionTestUtils.setField(service,"inspectionMapper",mapper);ReflectionTestUtils.setField(service,"materialMapper",materials);ReflectionTestUtils.setField(service,"workOrderMapper",orders);ReflectionTestUtils.setField(service,"mesWorkflowService",workflow);
         var rows=new ArrayList<Map<String,Object>>();for(int i=1;i<=100;i++)rows.add(new HashMap<>(Map.of("inspectionNo","QI-"+i,"materialId",1L,"workOrderId",2L,"inspectionCategory","FINISHED_PRODUCT","inspectionStatus","PENDING","sampleQuantity",2)));
         when(mapper.listInspectionViews()).thenReturn(rows);var material=new Material();material.setMaterialCode("M1");material.setMaterialName("产品");when(materials.getMaterialById(1L)).thenReturn(material);var order=new WorkOrder();order.setWorkOrderNo("WO-2");when(orders.getWorkOrderById(2L)).thenReturn(order);
-        when(workflow.inspectionSubmitQuantities(anyCollection())).thenReturn(Map.of("QI-1",100));var actual=service.listInspectionViews();assertThat(actual).hasSize(100);assertThat(actual.get(0)).containsEntry("submitQty",100).containsEntry("workOrderNo","WO-2").containsEntry("materialName","产品");assertThat(actual.get(1)).containsEntry("submitQty",2);
+        when(workflow.inspectionSubmitQuantities(anyCollection())).thenReturn(Map.of("QI-1",100));
+        var actual=service.listInspectionViews();
+        assertThat(actual).hasSize(100);
+        assertThat(actual.get(0)).containsEntry("submitQty",100).containsEntry("workOrderNo","WO-2").containsEntry("materialName","产品");
+        assertThat(actual.get(1)).containsEntry("sampleQuantity",2).containsEntry("submitQty",null).containsEntry("lotQuantity",null);
         verify(workflow,times(1)).inspectionSubmitQuantities(anyCollection());verify(workflow,never()).inspectionSubmitQty(anyString());verify(materials,times(1)).getMaterialById(1L);verify(orders,times(1)).getWorkOrderById(2L);
     }
     @Test void runtimeBatchQuantityKeepsEarliestOpenedEvidenceFallbackAndDoesNotWriteMigrations(){

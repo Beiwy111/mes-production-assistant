@@ -2,6 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createWorkReportRetry } from './workReportRetry.js'
 
+test('after reload an unacknowledged receipt belongs only to the same login', () => {
+  const entries = new Map()
+  const storage = {getItem:k=>entries.get(k),setItem:(k,v)=>entries.set(k,v),removeItem:k=>entries.delete(k)}
+  const fields = {dispatchId:'DT1',reportQty:3,startTime:'08:00',endTime:'',remark:''}
+  const original = createWorkReportRetry('li',storage).prepare(fields)
+  assert.equal(createWorkReportRetry('wu',storage).restore('DT1'),null)
+  const resumed = createWorkReportRetry('li',storage)
+  assert.equal(resumed.prepare(resumed.restore('DT1')).requestId,original.requestId)
+  resumed.complete(original.requestId)
+  assert.equal(createWorkReportRetry('li',storage).restore('DT1'),null)
+})
+
 test('retry keeps the same report request id after a failed response', () => {
   const retry = createWorkReportRetry()
   const fields = { dispatchId: 'DT1', reportQty: 3, startTime: '08:00', endTime: '09:00', remark: '' }

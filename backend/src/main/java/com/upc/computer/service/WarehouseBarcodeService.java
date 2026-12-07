@@ -122,16 +122,31 @@ public class WarehouseBarcodeService {
         if (blank(barcodeNo)) {
             throw new BusinessException("条码不能为空");
         }
-        InventoryBarcode barcode = inventoryBarcodeMapper.getByBarcodeNo(barcodeNo);
+        InventoryBarcode barcode = "MATERIAL_OUT".equals(scanType)?inventoryBarcodeMapper.lockByNo(barcodeNo):inventoryBarcodeMapper.getByBarcodeNo(barcodeNo);
         if (barcode == null) {
             writeScanLog(barcodeNo, scanType, qty, text(body.get("warehouseCode")), text(body.get("locationCode")),
                     text(body.get("businessNo")), "FAILED", "条码不存在", userId(operator), LocalDateTime.now());
             throw new BusinessException("条码不存在");
         }
         if ("MATERIAL_OUT".equals(scanType)) {
+            Inventory stock = barcode.getInventoryId() == null ? null : inventoryMapper.lockById(barcode.getInventoryId());
+            if (stock == null || !Objects.equals(stock.getMaterialId(),barcode.getMaterialId())
+                    || !Objects.equals(stock.getBatchNo(),barcode.getBatchNo()) || !"NORMAL".equals(stock.getInventoryStatus())
+                    || stock.getQuantityAvailable() == null || stock.getQuantityAvailable().compareTo(qty) < 0)
+                throw new BusinessException(409,"条码对应批次库存不足或归属已变化，请核对实物");
+            LocalDateTime now = LocalDateTime.now();
+            String reference = text(body.get("businessNo"));
+            Long actor = userId(operator);
             deductBarcode(barcode, qty);
-            writeScanLog(barcodeNo, scanType, qty, text(body.get("warehouseCode")), text(body.get("locationCode")),
-                    text(body.get("businessNo")), "SUCCESS", "扫码出库成功", userId(operator), LocalDateTime.now());
+            MesWorkflowService.applyInventoryIssue(stock,qty);
+            stock.setLastTransactionAt(now);
+            stock.setUpdatedAt(now);
+            inventoryMapper.updateInventory(stock);
+            warehouseSlotService.releaseIfEmpty(stock);
+            warehouseSlotService.recordTransaction(stock,scanType,qty,"扫码出库 " + barcodeNo + " " + reference,
+                    actor,null,null,now,null);
+            writeScanLog(barcodeNo, scanType, qty, stock.getWarehouseCode(), stock.getLocationCode(),
+                    reference, "SUCCESS", "扫码出库成功", actor, now);
         } else {
             writeScanLog(barcodeNo, scanType, qty, text(body.get("warehouseCode")), text(body.get("locationCode")),
                     text(body.get("businessNo")), "SUCCESS", "扫码成功", userId(operator), LocalDateTime.now());
@@ -144,7 +159,7 @@ public class WarehouseBarcodeService {
         if (blank(barcodeNo)) {
             return null;
         }
-        InventoryBarcode barcode = inventoryBarcodeMapper.getByBarcodeNo(barcodeNo);
+        InventoryBarcode barcode = inventoryBarcodeMapper.lockByNo(barcodeNo);
         if (barcode == null) {
             throw new BusinessException("领料条码不存在");
         }
@@ -170,8 +185,12 @@ public class WarehouseBarcodeService {
         result.put("inventory", inventory);
         result.put("scanLogs", inventoryScanLogMapper.listByBarcodeNo(barcodeNo));
         result.put("transactions", inventoryTransactionMapper.transactionList().stream()
-                .filter(t -> Objects.equals(t.getInventoryId(), barcode.getInventoryId())
-                        || Objects.equals(t.getBatchNo(), barcode.getBatchNo()))
+                .filter(t -> Objects.equals(t.getMaterialId(),barcode.getMaterialId())
+                        && Objects.equals(t.getBatchNo(),barcode.getBatchNo())
+                        && (t.getInventoryId() != null ? t.getInventoryId().equals(barcode.getInventoryId())
+                        : inventory != null && !blank(barcode.getBatchNo()) && !blank(inventory.getLocationCode())
+                        && Objects.equals(t.getWarehouseCode(),inventory.getWarehouseCode())
+                        && Objects.equals(t.getLocationCode(),inventory.getLocationCode())))
                 .toList());
         return result;
     }
@@ -277,7 +296,7 @@ public class WarehouseBarcodeService {
             item.put("direction", flowDirection(type));
             item.put("warehouseCode", row.get("warehouseCode"));
             item.put("locationCode", row.get("locationCode"));
-            item.put("slotLabel", warehouseSlotService.formatSlotLabel(text(row.get("locationCode"))));
+            item.put("slotLabel", warehouseSlotService.formatLedgerSlotLabel(text(row.get("locationCode"))));
             item.put("batchNo", row.get("batchNo"));
             item.put("refNo", row.get("remark"));
             item.put("operator", row.get("operatorName"));
@@ -312,6 +331,9 @@ public class WarehouseBarcodeService {
             case "PURCHASE_IN" -> "采购入库";
             case "MATERIAL_OUT" -> "生产领料";
             case "PRODUCT_OUT" -> "成品出库";
+            case "SALE_OUT" -> "销售出库";
+            case "ISOLATE_IN" -> "隔离入库";
+            case "ISOLATE_OUT" -> "隔离出库";
             case "ADJUST_IN" -> "盘盈入库";
             case "ADJUST_OUT" -> "盘亏出库";
             default -> type;
@@ -320,8 +342,9 @@ public class WarehouseBarcodeService {
 
     private String flowDirection(String type) {
         return switch (defaultText(type, "")) {
-            case "MATERIAL_OUT", "PRODUCT_OUT", "ADJUST_OUT" -> "出";
-            default -> "入";
+            case "MATERIAL_OUT", "PRODUCT_OUT", "SALE_OUT", "ADJUST_OUT", "ISOLATE_OUT" -> "出";
+            case "PRODUCT_IN", "PURCHASE_IN", "ADJUST_IN", "ISOLATE_IN" -> "入";
+            default -> "待核";
         };
     }
 

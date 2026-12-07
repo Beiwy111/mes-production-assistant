@@ -1,0 +1,35 @@
+# Opt-in overlay for the isolated training graph. Keep the normal graph profile read-only.
+x-sync-app: &sync-app
+  SPRING_APPLICATION_JSON: '{"mes":{"training":{"graph":{"auto-sync":{"enabled":true}}}}}'
+services:
+  mes-a:
+    environment: *sync-app
+  mes-b:
+    environment: *sync-app
+  neo4j:
+    environment:
+      NEO4J_server_databases_default__to__read__only: "false"
+  graph-sync:
+    profiles: [graph]
+    build:
+      context: ../../..
+      dockerfile: backend/deploy/training/graph-sync.Dockerfile
+    environment:
+      GRAPH_MES_URL: http://mes-a:8088
+      GRAPH_BOLT_URL: bolt://neo4j:7687
+      GRAPH_RABBIT_HOST: rabbitmq
+      GRAPH_MONITOR_LOG: ${TRAINING_GRAPH_MONITOR_LOG:-}
+      RABBITMQ_USER: ${RABBITMQ_USER:?Provide training broker user}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Provide training broker password}
+      TRAINING_GRAPH_ORDER_IDS: ${TRAINING_GRAPH_ORDER_IDS:?Configure authorized order IDs}
+      TRAINING_GRAPH_EXPORT_KEY: ${TRAINING_GRAPH_EXPORT_KEY:?Configure the private export key}
+      NEO4J_TRAINING_PASSWORD: ${NEO4J_TRAINING_PASSWORD:?Configure the private graph password}
+    depends_on:
+      mes-a: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      neo4j: {condition: service_healthy}
+    mem_limit: 192m
+    volumes: ["operations-graph-logs:/logs/graph"]
+    restart: unless-stopped
+volumes:
+  operations-graph-logs:

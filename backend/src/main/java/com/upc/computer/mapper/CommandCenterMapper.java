@@ -1,7 +1,9 @@
 package com.upc.computer.mapper;
 
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -33,4 +35,18 @@ public interface CommandCenterMapper {
         FROM delivery_order ORDER BY delivery_id DESC
         """)
     List<Map<String,Object>> deliveries();
+
+    @Select("""
+        SELECT (SELECT COUNT(*) FROM dispatch_task
+                 WHERE assigned_at >= #{start} AND assigned_at < #{end}) AS dispatched,
+               (SELECT COUNT(*) FROM work_report
+                 WHERE created_at >= #{start} AND created_at < #{end}) AS reported,
+               (SELECT COUNT(*) FROM quality_inspection
+                 WHERE inspected_at >= #{start} AND inspected_at < #{end}
+                   AND inspection_result = 'QUALIFIED') AS qualified,
+               (SELECT COUNT(*) FROM inventory_transaction
+                 WHERE handled_at >= #{start} AND handled_at < #{end}
+                   AND transaction_type = 'PRODUCT_IN') AS received
+        """)
+    Map<String,Object> todayHandoffs(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 }

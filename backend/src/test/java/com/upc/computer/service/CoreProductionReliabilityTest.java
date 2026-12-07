@@ -97,6 +97,7 @@ class CoreProductionReliabilityTest {
         var runtime = mock(MesRuntimeStore.class);
         var json = new ObjectMapper();
         when(runtime.load()).thenAnswer(call -> json.convertValue(state, MesRuntimeStore.MesRuntimeState.class));
+        when(runtime.loadReadOnly()).thenAnswer(call -> json.convertValue(state, MesRuntimeStore.MesRuntimeState.class));
         doAnswer(call -> {state = json.convertValue(call.getArgument(0), MesRuntimeStore.MesRuntimeState.class); return null;}).when(runtime).save(any());
         when(runtime.getExtra(any(), anyString())).thenAnswer(call -> ((MesRuntimeStore.MesRuntimeState) call.getArgument(0)).getExtras().computeIfAbsent(call.getArgument(1), key -> new HashMap<>()));
         bind("mesRuntimeStore", runtime);
@@ -107,6 +108,70 @@ class CoreProductionReliabilityTest {
     }
 
     @AfterEach void close() {sql.close();}
+
+    @Test void acceptingReassignedWorkRecordsOnlyTheOutstandingUnits() {
+        UserMapper users = (UserMapper) ReflectionTestUtils.getField(workflow, "userMapper");
+        users.lockByUsername("li_operator").setStatus(1);
+        bind("dispatchRecommendService", mock(MesDispatchRecommendService.class));
+        db.update("UPDATE dispatch_task SET status='ASSIGNED', completed_quantity=3, accepted_quantity=0 WHERE dispatch_no='DT-CORE'");
+        var input = Map.<String,Object>of("dispatchId", "DT-CORE");
+
+        assertThat(execute("acceptDispatch", "li_operator", input)).isEqualTo(true);
+        var task = dispatches.lockByNo("DT-CORE");
+        assertThat(task.getAcceptedQuantity()).isEqualByComparingTo("7");
+        assertThat(task.getCompletedQuantity()).isEqualByComparingTo("3");
+        assertThat(task.getStatus()).isEqualTo("ACCEPTED");
+        assertThatThrownBy(() -> execute("acceptDispatch", "li_operator", input)).isInstanceOf(BusinessException.class);
+        assertThat(dispatches.lockByNo("DT-CORE").getAcceptedQuantity()).isEqualByComparingTo("7");
+    }
+
+    @Test void completionRequiresBothReleasedUnitsAndFinishedTasks() {
+        WorkOrderMapper orders = sql.getMapper(WorkOrderMapper.class);
+        db.update("UPDATE work_order SET status='QC_PENDING', qualified_quantity=0 WHERE work_order_id=3");
+        db.update("UPDATE dispatch_task SET status='COMPLETED' WHERE dispatch_no='DT-CORE'");
+        assertThat(orders.completeIfFullyReleased(3L)).isZero();
+
+        db.update("UPDATE work_order SET qualified_quantity=10 WHERE work_order_id=3");
+        db.update("UPDATE dispatch_task SET status='QC_PENDING' WHERE dispatch_no='DT-CORE'");
+        assertThat(orders.completeIfFullyReleased(3L)).isZero();
+        db.update("UPDATE dispatch_task SET status='COMPLETED' WHERE dispatch_no='DT-CORE'");
+        assertThat(orders.completeIfFullyReleased(3L)).isOne();
+        assertThat(orders.completeIfFullyReleased(3L)).isZero();
+        assertThat(orders.lockById(3L).getQualifiedQuantity()).isEqualByComparingTo("10");
+        db.update("UPDATE work_order SET status='QC_PENDING' WHERE work_order_id=3");
+        db.update("DELETE FROM dispatch_task WHERE dispatch_no='DT-CORE'");
+        assertThat(orders.completeIfFullyReleased(3L)).isZero();
+    }
+
+    @Test void repairCompletionRequiresTheMatchingReportAndSourceAndCanBeReplayed() {
+        db.execute("CREATE TABLE nonconforming_product(nonconforming_id BIGINT,nonconforming_no VARCHAR,work_order_id BIGINT,material_id BIGINT,inspection_id BIGINT,handle_method VARCHAR)");
+        db.execute("CREATE TABLE quality_repair_link(dispatch_id BIGINT,dispatch_no VARCHAR,target_id BIGINT,target_no VARCHAR,source_id BIGINT,source_no VARCHAR,defect_id BIGINT,defect_no VARCHAR)");
+        db.update("UPDATE dispatch_task SET status='QC_PENDING' WHERE dispatch_no='DT-CORE'");
+        long dispatch = dispatches.lockByNo("DT-CORE").getDispatchId();
+        db.update("INSERT INTO quality_inspection(inspection_id,inspection_no,work_order_id,material_id) VALUES(10,'QI-SOURCE',3,7)");
+        db.update("INSERT INTO work_report(report_id,report_no,work_order_id,dispatch_id,report_status) VALUES(22,'WR-REPAIR',3,?,'SUBMITTED')",dispatch);
+        db.update("INSERT INTO nonconforming_product VALUES(11,'NC-REPAIR',3,7,10,'REWORK')");
+        db.update("INSERT INTO quality_repair_link VALUES(?,'DT-CORE',12,'QI-REPAIR',10,'QI-SOURCE',11,'NC-REPAIR')",dispatch);
+        var evidence = spy(new QualityTraceEvidence(db));
+        doReturn(true).when(evidence).installed();
+        var child = new QualityInspection();
+        child.setInspectionId(12L); child.setWorkOrderId(3L); child.setMaterialId(7L); child.setWorkReportId(22L);
+        child.setInspectionNo("QI-OTHER");
+        assertThat(evidence.finishReportedRepair(child,Map.of())).isFalse();
+        assertThat(db.queryForObject("SELECT status FROM dispatch_task WHERE dispatch_id=?",String.class,dispatch)).isEqualTo("QC_PENDING");
+        child.setInspectionNo("QI-REPAIR");
+        assertThat(evidence.finishReportedRepair(child,Map.of())).isTrue();
+        assertThat(evidence.finishReportedRepair(child,Map.of())).isTrue();
+        assertThat(db.queryForObject("SELECT status FROM dispatch_task WHERE dispatch_id=?",String.class,dispatch)).isEqualTo("COMPLETED");
+
+        db.update("DELETE FROM quality_repair_link");
+        db.update("UPDATE dispatch_task SET status='QC_PENDING' WHERE dispatch_id=?",dispatch);
+        var legacy = Map.<String,Map<String,Object>>of("inspection:QI-REPAIR",Map.of("dispatchId","DT-CORE","defectId","NC-REPAIR"));
+        child.setWorkReportId(23L);
+        assertThat(evidence.finishReportedRepair(child,legacy)).isFalse();
+        child.setWorkReportId(22L);
+        assertThat(evidence.finishReportedRepair(child,legacy)).isTrue();
+    }
 
     @Test void concurrentReportsCannotTogetherExceedTheAssignedQuantity() throws Exception {
         var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -179,7 +244,7 @@ class CoreProductionReliabilityTest {
     }
 
     @Test void cacheLossMustNotRecreateAlreadyStockedInspection() {
-        db.update("INSERT INTO quality_inspection(inspection_no,work_order_id,material_id,batch_no,inspection_status,inspection_category,sample_quantity,qualified_quantity,unqualified_quantity,inspected_at) VALUES('QI-CORE',3,7,'BATCH-CORE','PASSED','FINISHED_PRODUCT',10,10,0,?)", LocalDateTime.now().minusHours(13));
+        db.update("INSERT INTO quality_inspection(inspection_no,work_order_id,material_id,batch_no,inspection_status,inspection_result,work_report_id,inspection_category,sample_quantity,qualified_quantity,unqualified_quantity,inspected_at) VALUES('QI-CORE',3,7,'BATCH-CORE','PASSED','QUALIFIED',44,'FINISHED_PRODUCT',10,10,0,?)", LocalDateTime.now().minusHours(13));
         var qi = sql.getMapper(QualityInspectionMapper.class).inspectionList().get(0);
         db.update("INSERT INTO inventory_transaction(transaction_no,transaction_type,material_id,batch_no,related_work_order_id,quantity) VALUES(?,'PRODUCT_IN',7,'BATCH-CORE',3,10)", "ITQI" + qi.getInspectionId());
         state.getExtras().put("inspection:QI-CORE", new HashMap<>(Map.of("submitQty", 10, "productModel", "PRD-001")));
@@ -190,7 +255,7 @@ class CoreProductionReliabilityTest {
 
     @Test void cacheLossRecoversTheSubmittedBatchInsteadOfOnlyTheSample() {
         db.update("UPDATE work_order SET planned_quantity=100 WHERE work_order_id=3");
-        db.update("INSERT INTO quality_inspection(inspection_no,work_order_id,material_id,batch_no,inspection_status,inspection_category,sample_quantity,qualified_quantity,unqualified_quantity,inspected_at) VALUES('QI-SAMPLE',3,7,'BATCH-SAMPLE','PASSED','FINISHED_PRODUCT',5,5,0,?)", LocalDateTime.now().minusHours(13));
+        db.update("INSERT INTO quality_inspection(inspection_no,work_order_id,material_id,batch_no,inspection_status,inspection_result,work_report_id,inspection_category,sample_quantity,qualified_quantity,unqualified_quantity,inspected_at) VALUES('QI-SAMPLE',3,7,'BATCH-SAMPLE','PASSED','QUALIFIED',44,'FINISHED_PRODUCT',5,5,0,?)", LocalDateTime.now().minusHours(13));
         var qi = sql.getMapper(QualityInspectionMapper.class).inspectionList().get(0);
         db.update("INSERT INTO quality_inspection_round(inspection_id,inspection_no,event_type,sample_quantity) VALUES(?,'QI-SAMPLE','OPENED',100)", qi.getInspectionId());
         state.getExtras().put("inspection:QI-SAMPLE", new HashMap<>(Map.of("productModel", "PRD-001")));
@@ -199,7 +264,7 @@ class CoreProductionReliabilityTest {
     }
 
     @Test void openedQuantityCannotComeFromADeletedInspectionWithTheSameNumber() {
-        db.update("INSERT INTO quality_inspection(inspection_no) VALUES('QI-REUSED')");
+        db.update("INSERT INTO quality_inspection(inspection_no,inspection_category,work_report_id) VALUES('QI-REUSED','FINISHED_PRODUCT',44)");
         var qi = sql.getMapper(QualityInspectionMapper.class).inspectionList().get(0);
         db.update("INSERT INTO quality_inspection_round(inspection_id,inspection_no,event_type,sample_quantity) VALUES(999,'QI-REUSED','OPENED',100)");
         db.update("INSERT INTO quality_inspection_round(inspection_id,inspection_no,event_type,sample_quantity) VALUES(?,'QI-REUSED','OPENED',10)", qi.getInspectionId());
@@ -208,7 +273,7 @@ class CoreProductionReliabilityTest {
 
     @Test void anotherInspectionReceiptForTheSameBatchDoesNotHideTheNewRelease() {
         partialReleaseFixture(8);
-        db.update("UPDATE quality_inspection SET inspection_status='PASSED'");
+        db.update("UPDATE quality_inspection SET inspection_status='PASSED',inspection_result='QUALIFIED'");
         state.getInboundTasks().clear();
         state.getExtras().put("inspection:QI-PARTIAL", new HashMap<>(Map.of("submitQty", 10, "productModel", "PRD-001")));
         db.update("INSERT INTO inventory_transaction(transaction_no,transaction_type,material_id,batch_no,related_work_order_id,quantity) VALUES('ITQI999','PRODUCT_IN',7,'BATCH-PARTIAL',3,55)");
@@ -216,14 +281,12 @@ class CoreProductionReliabilityTest {
         assertThat(state.getInboundTasks()).singleElement().satisfies(task -> assertThat(task.get("quantity")).isEqualTo(8));
     }
 
-    @Test void failedInspectionStillAllowsItsSeparatelyReleasedQualifiedUnits() {
+    @Test void failedInspectionCannotReleaseEvenTheQualifiedSampleUnits() {
         partialReleaseFixture(8);
-        var result = (Map<?,?>) execute("confirmInbound", "li_operator", Map.of("taskId", "IN-PARTIAL", "slotCode", "FG-CORE"));
-        assertThat((BigDecimal) result.get("quantity")).isEqualByComparingTo("8");
-        assertThat(sql.getMapper(InventoryMapper.class).inventoryList()).singleElement()
-                .satisfies(inv -> assertThat(inv.getQuantityOnHand()).isEqualByComparingTo("8"));
-        assertThat(sql.getMapper(InventoryTransactionMapper.class).transactionList()).singleElement()
-                .satisfies(tx -> assertThat(tx.getQuantity()).isEqualByComparingTo("8"));
+        assertThatThrownBy(() -> execute("confirmInbound","li_operator",Map.of("taskId","IN-PARTIAL","slotCode","FG-CORE")))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("未放行");
+        assertThat(sql.getMapper(InventoryMapper.class).inventoryList()).isEmpty();
+        assertThat(sql.getMapper(InventoryTransactionMapper.class).transactionList()).isEmpty();
     }
 
     @Test void staleTaskCannotStockTheRejectedPartOfAFailedInspection() {
@@ -236,7 +299,7 @@ class CoreProductionReliabilityTest {
 
     @Test void aPassedInspectionCannotStockMoreThanItsReleasedQuantity() {
         partialReleaseFixture(10);
-        db.update("UPDATE quality_inspection SET inspection_status='PASSED'");
+        db.update("UPDATE quality_inspection SET inspection_status='PASSED',inspection_result='QUALIFIED'");
         assertThatThrownBy(() -> execute("confirmInbound", "li_operator", Map.of("taskId", "IN-PARTIAL", "slotCode", "FG-CORE")))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("放行数量");
         assertThat(sql.getMapper(InventoryMapper.class).inventoryList()).isEmpty();
@@ -244,7 +307,7 @@ class CoreProductionReliabilityTest {
 
     @Test void legacyRowsWithoutInspectionIdentityRequireReviewInsteadOfPretendingStockIsComplete() {
         partialReleaseFixture(8);
-        db.update("UPDATE quality_inspection SET inspection_status='PASSED'");
+        db.update("UPDATE quality_inspection SET inspection_status='PASSED',inspection_result='QUALIFIED'");
         state.getInboundTasks().clear();
         state.getExtras().put("inspection:QI-PARTIAL", new HashMap<>(Map.of("submitQty", 10, "productModel", "PRD-001")));
         db.update("INSERT INTO inventory_transaction(transaction_no,transaction_type,material_id,batch_no,related_work_order_id,quantity) VALUES('OLD-TX','PRODUCT_IN',7,'BATCH-PARTIAL',3,55)");
@@ -257,7 +320,7 @@ class CoreProductionReliabilityTest {
     }
 
     @Test void ledgerFailureRollsBackInventoryAndDoesNotMarkTheRuntimeTaskCompleted() {
-        partialReleaseFixture(8);
+        approvedReleaseFixture();
         db.execute("ALTER TABLE inventory_transaction ADD CONSTRAINT reject_product_in CHECK(transaction_type <> 'PRODUCT_IN')");
         var slots = (WarehouseSlotService) ReflectionTestUtils.getField(workflow, "warehouseSlotService");
         try (var transaction = new SqlSessionFactoryBuilder().build(sql.getConfiguration()).openSession(false)) {
@@ -276,19 +339,19 @@ class CoreProductionReliabilityTest {
     }
 
     @Test void legacyTaskBatchMustMatchTheCurrentInspectionBeforeItCanBeReceipted() {
-        partialReleaseFixture(8);
+        approvedReleaseFixture();
         db.update("UPDATE quality_inspection SET batch_no='NEW-BATCH'");
         assertSourceMismatch();
     }
 
     @Test void legacyTaskWorkOrderMustMatchTheCurrentInspectionBeforeItCanBeReceipted() {
-        partialReleaseFixture(8);
+        approvedReleaseFixture();
         db.update("UPDATE quality_inspection SET work_order_id=99");
         assertSourceMismatch();
     }
 
     @Test void actualStockMaterialMustMatchTheCurrentInspectionBeforeItCanBeReceipted() {
-        partialReleaseFixture(8);
+        approvedReleaseFixture();
         db.update("UPDATE quality_inspection SET material_id=99");
         assertSourceMismatch();
     }
@@ -300,7 +363,13 @@ class CoreProductionReliabilityTest {
         assertThat(sql.getMapper(InventoryTransactionMapper.class).transactionList()).isEmpty();
     }
 
+    void approvedReleaseFixture() {
+        partialReleaseFixture(8);
+        db.update("UPDATE quality_inspection SET inspection_status='PASSED',inspection_result='QUALIFIED'");
+    }
+
     void partialReleaseFixture(int taskQuantity) {
+        state.getExtras().put("inspection:QI-PARTIAL",new HashMap<>(Map.of("submitQty",10)));
         db.update("INSERT INTO quality_inspection(inspection_no,work_order_id,material_id,batch_no,inspection_status,inspection_category,sample_quantity,qualified_quantity,unqualified_quantity) VALUES('QI-PARTIAL',3,7,'BATCH-PARTIAL','FAILED','FINISHED_PRODUCT',10,8,2)");
         state.getInboundTasks().add(new HashMap<>(Map.of("id", "IN-PARTIAL", "status", "待入库", "refNo", "QI-PARTIAL", "quantity", taskQuantity,
                 "batchNo", "BATCH-PARTIAL", "workOrderId", "WO-CORE", "productModel", "PRD-001")));

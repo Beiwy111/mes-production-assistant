@@ -9,12 +9,12 @@
       <el-row :gutter="16">
         <el-col :span="6">
           <el-form-item label="到货数量">
-            <el-input-number v-model="lotQuantity" :min="1" :max="99999" style="width:100%" />
+            <span>{{ lotQuantity ?? '未记录' }}</span>
           </el-form-item>
         </el-col>
         <el-col :span="6">
           <el-form-item label="抽检数量">
-            <el-input-number v-model="sampleQty" :min="1" :max="lotQuantity" style="width:100%" />
+            <el-input-number v-model="sampleQty" :min="1" :max="lotQuantity ?? undefined" style="width:100%" />
           </el-form-item>
         </el-col>
         <el-col :span="6">
@@ -82,7 +82,7 @@ const emit = defineEmits(['update:items', 'update:sampling'])
 
 const itemsLoading = ref(false)
 const localItems = ref([...props.items])
-const lotQuantity = ref(100)
+const lotQuantity = ref(null)
 const sampleQty = ref(10)
 const qualifiedQty = ref(0)
 const unqualifiedQty = ref(0)
@@ -92,9 +92,8 @@ watch(localItems, (v) => emit('update:items', v), { deep: true })
 
 watch(() => props.inspection, (row) => {
   if (!row) return
-  const lotMatch = String(row.remark || '').match(/来料批次\s+(\d+)/)
-  lotQuantity.value = lotMatch ? Number(lotMatch[1]) : Math.max(Number(row.sampleQuantity) || 1, 50)
-  sampleQty.value = Number(row.sampleQuantity) || 10
+  lotQuantity.value = row.lotQuantity ?? row.submitQty ?? null
+  sampleQty.value = Number(row.sampleQuantity) || 1
   qualifiedQty.value = Number(row.qualifiedQuantity) || 0
   unqualifiedQty.value = Number(row.unqualifiedQuantity) || 0
 }, { immediate: true })

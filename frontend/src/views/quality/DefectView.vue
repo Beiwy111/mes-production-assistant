@@ -123,13 +123,13 @@
                   <el-option label="退货供应商" value="RETURN" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="处置说明">
-                <el-input v-model="handleForm.remark" type="textarea" rows="2"
-                  placeholder="可选，说明处置原因" />
+              <el-form-item label="处置说明" :required="handleForm.method==='REWORK'">
+                <el-input v-model="handleForm.remark" type="textarea" rows="2" maxlength="500"
+                  :placeholder="handleForm.method==='REWORK'?'填写已完成的返修措施，关联未通过的原单将进入复检':'可选，说明处置原因'" />
               </el-form-item>
             </el-form>
             <div class="action-row">
-              <el-button type="danger" :loading="acting" @click="doHandle">确认处置</el-button>
+              <el-button type="danger" :loading="acting" :disabled="handleForm.method==='REWORK' && !handleForm.remark.trim()" @click="doHandle">确认处置</el-button>
             </div>
           </template>
         </div>
@@ -147,7 +147,7 @@ import { ref, reactive, computed, onMounted, watch, onActivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { fetchNonconformingViews, handleNonconforming } from '@/api/quality'
+import { fetchNonconformingViews, fetchInspectionDetail, handleNonconforming } from '@/api/quality'
 import { normHandleStatus } from '@/composables/useQualityDashboard'
 import DefectSampleEvidence from '@/components/quality/DefectSampleEvidence.vue'
 
@@ -221,7 +221,7 @@ function reinspectPath(category) {
 
 function goReinspect(row = selected.value) {
   const cat = row?.inspectionCategory || routeCategory.value
-  router.push(reinspectPath(cat))
+  router.push({path:reinspectPath(cat),query:{inspectionId:row?.inspectionId}})
 }
 
 function onSelect(row) {
@@ -249,6 +249,7 @@ async function doHandle() {
   )
   acting.value = true
   try {
+    const row=selected.value, repair=handleForm.method==='REWORK'
     await handleNonconforming({
       nonconformingId: selected.value.nonconformingId,
       handleMethod:    handleForm.method,
@@ -258,6 +259,10 @@ async function doHandle() {
     ElMessage.success('处置完成')
     await load()
     selected.value = null
+    if(repair && row.inspectionId){
+      const detail=await fetchInspectionDetail(row.inspectionId)
+      if((detail.data ?? detail).inspectionStatus==='RECHECK_REQUIRED') goReinspect(row)
+    }
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || e?.message || '操作失败')
   } finally {

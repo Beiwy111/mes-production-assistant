@@ -38,7 +38,8 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="sampleQuantity"    label="送检"  width="65" align="center" />
+      <el-table-column label="送检批量" width="85"><template #default="{row}">{{row.lotQuantity ?? '未记录'}}</template></el-table-column>
+      <el-table-column prop="sampleQuantity"    label="抽检"  width="65" align="center" />
       <el-table-column prop="qualifiedQuantity" label="合格"  width="65" align="center">
         <template #default="{ row }">
           <span style="color:#67c23a;font-weight:600">{{ row.qualifiedQuantity }}</span>
@@ -83,7 +84,8 @@
           <el-descriptions-item label="工单号">{{ detail.workOrderNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="物料">{{ detail.materialName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="批次">{{ detail.batchNo }}</el-descriptions-item>
-          <el-descriptions-item label="送检数">{{ detail.sampleQuantity }}</el-descriptions-item>
+          <el-descriptions-item label="送检批量">{{ detail.lotQuantity ?? '未记录' }}</el-descriptions-item>
+          <el-descriptions-item label="登记抽检数">{{ detail.sampleQuantity }}</el-descriptions-item>
           <el-descriptions-item label="合格数">
             <span style="color:#67c23a;font-weight:600">{{ detail.qualifiedQuantity }}</span>
           </el-descriptions-item>

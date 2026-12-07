@@ -1056,18 +1056,25 @@ public class PurchaseServiceImpl implements PurchaseService {
     @Override
     @Transactional
     public void confirmArrivalWithSlots(Long purchaseOrderId, List<Map<String, Object>> assignments) {
-        PurchaseOrder order = purchaseOrderMapper.getPurchaseOrderById(purchaseOrderId);
+        confirmArrivalWithSlots(purchaseOrderId, assignments, null);
+    }
+
+    @Override
+    @Transactional
+    public void confirmArrivalWithSlots(Long purchaseOrderId, List<Map<String, Object>> assignments, Long handlerId) {
+        PurchaseOrder order = purchaseOrderMapper.lockReceiptById(purchaseOrderId);
         if (order == null) {
             throw new BusinessException("采购订单不存在: " + purchaseOrderId);
         }
         if (PO_RECEIVED.equals(order.getStatus())) {
-            throw new BusinessException("采购订单已到货，请勿重复确认");
+            throw new BusinessException(409, "采购订单已到货，请勿重复确认");
         }
         if (PO_CANCELLED.equals(order.getStatus())) {
             throw new BusinessException("已取消的采购订单不可到货确认");
         }
 
         Map<Long, String> slotByMaterial = new HashMap<>();
+        Map<Long, String> slotByLine = new HashMap<>();
         if (assignments != null) {
             for (Map<String, Object> assignment : assignments) {
                 if (assignment == null) {
@@ -1078,71 +1085,67 @@ public class PurchaseServiceImpl implements PurchaseService {
                 String slotCode = assignment.get("slotCode") != null
                         ? String.valueOf(assignment.get("slotCode")) : null;
                 if (materialId != null && slotCode != null && !slotCode.isBlank()) {
-                    slotByMaterial.put(materialId, slotCode);
+                    boolean byLine = assignment.get("purchaseOrderItemId") != null;
+                    Long key = byLine ? Long.valueOf(assignment.get("purchaseOrderItemId").toString()) : materialId;
+                    String previous = (byLine ? slotByLine : slotByMaterial).putIfAbsent(key,slotCode);
+                    if (previous != null && !previous.equals(slotCode)) throw new BusinessException(409,"请按采购明细重新选择库位");
                 }
             }
         }
 
         List<PurchaseOrderItem> items = purchaseOrderItemMapper.listByOrderIdWithMaterial(purchaseOrderId);
         boolean requireSlots = assignments != null && !assignments.isEmpty();
-        if (requireSlots) {
-            for (PurchaseOrderItem item : items) {
-                if (item.getMaterialId() == null) {
-                    continue;
-                }
-                if (!slotByMaterial.containsKey(item.getMaterialId())) {
-                    throw new BusinessException("请为物料「" + item.getMaterialName() + "」选择存放库位");
-                }
-            }
-        }
-
+        record Putaway(Long materialId, String slot) {}
+        Map<Putaway, BigDecimal> putaways = new LinkedHashMap<>();
         LocalDateTime now = LocalDateTime.now();
         order.setStatus(PO_RECEIVED);
         order.setUpdatedAt(now);
         purchaseOrderMapper.updatePurchaseOrder(order);
 
         for (PurchaseOrderItem item : items) {
+            BigDecimal remaining = WarehouseSlotService.outstandingReceipt(item);
+            if (remaining.signum() <= 0) continue;
+            String slot = slotByLine.getOrDefault(item.getPurchaseOrderItemId(),slotByMaterial.get(item.getMaterialId()));
+            if (requireSlots && slot == null) throw new BusinessException(409,"请为物料「" + item.getMaterialName() + "」选择存放库位");
+            putaways.merge(new Putaway(item.getMaterialId(),slot),remaining,BigDecimal::add);
             item.setReceivedQuantity(item.getQuantity());
             item.setItemStatus(ITEM_RECEIVED);
             item.setUpdatedAt(now);
             purchaseOrderItemMapper.updatePurchaseOrderItem(item);
 
-            if (item.getMaterialId() != null && item.getQuantity() != null
-                    && item.getQuantity().compareTo(BigDecimal.ZERO) > 0) {
-                String slotCode = slotByMaterial.get(item.getMaterialId());
-                if (slotCode != null && !slotCode.isBlank()) {
-                    String batchNo = "BATCH-PO-" + purchaseOrderId + "-" + item.getMaterialId();
-                    warehouseSlotService.inboundToSlot(
-                            slotCode,
-                            item.getMaterialId(),
-                            item.getQuantity(),
-                            batchNo,
-                            "PURCHASE_IN",
-                            "采购到货 " + order.getPurchaseOrderNo(),
-                            null,
-                            purchaseOrderId,
-                            null
-                    );
-                } else {
-                    List<Inventory> stocks = inventoryMapper.listByMaterialId(item.getMaterialId());
-                    if (!stocks.isEmpty()) {
-                        inventoryMapper.increaseQuantity(stocks.get(0).getInventoryId(), item.getQuantity(), now);
-                    } else {
-                        Inventory inv = new Inventory();
-                        inv.setMaterialId(item.getMaterialId());
-                        inv.setWarehouseCode("WH-01");
-                        inv.setWarehouseName("原材料仓");
-                        inv.setQuantityOnHand(item.getQuantity());
-                        inv.setQuantityReserved(BigDecimal.ZERO);
-                        inv.setQuantityAvailable(item.getQuantity());
-                        inv.setInventoryStatus("NORMAL");
-                        inv.setLastTransactionAt(now);
-                        inv.setCreatedAt(now);
-                        inv.setUpdatedAt(now);
-                        inventoryMapper.insertInventory(inv);
-                    }
-                }
+        }
+        if (putaways.isEmpty()) throw new BusinessException(409,"该采购单没有待入库余量");
+        for (var entry : putaways.entrySet()) {
+            Long material = entry.getKey().materialId();
+            BigDecimal remaining = entry.getValue();
+            String slot = entry.getKey().slot();
+            if (slot != null) {
+                String batch = "BATCH-PO-" + purchaseOrderId + "-" + material;
+                warehouseSlotService.inboundToSlot(slot,material,remaining,batch,"PURCHASE_IN",
+                        "采购到货 " + order.getPurchaseOrderNo(),handlerId,purchaseOrderId,null);
+                continue;
             }
+            List<Inventory> stocks = inventoryMapper.listByMaterialId(material);
+            Inventory inv;
+            if (!stocks.isEmpty()) {
+                inv = inventoryMapper.lockById(stocks.get(0).getInventoryId());
+                if (inv == null) throw new BusinessException(409, "收货库存已变化，请刷新");
+                inventoryMapper.increaseQuantity(inv.getInventoryId(), remaining, now);
+            } else {
+                inv = new Inventory();
+                inv.setMaterialId(material);
+                inv.setWarehouseCode("WH-01");
+                inv.setWarehouseName("原材料仓");
+                inv.setQuantityOnHand(remaining);
+                inv.setQuantityReserved(BigDecimal.ZERO);
+                inv.setQuantityAvailable(remaining);
+                inv.setInventoryStatus("NORMAL");
+                inv.setLastTransactionAt(now);
+                inv.setCreatedAt(now);
+                inv.setUpdatedAt(now);
+                inventoryMapper.insertInventory(inv);
+            }
+            warehouseSlotService.recordPurchaseReceipt(inv,remaining,order,handlerId,now);
         }
 
         for (PurchaseRequirement req : requirementMapper.listByPurchaseOrderId(purchaseOrderId)) {

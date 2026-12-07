@@ -75,6 +75,17 @@ public interface WarehouseLocationMapper {
             """)
     Map<String, Object> getSlotDetailByCode(@Param("slotCode") String slotCode);
 
+    @Select("""
+            SELECT s.slot_code AS slotCode, s.row_no AS rowNo, s.col_no AS colNo,
+                   l.location_name AS locationName, z.zone_name AS zoneName
+            FROM warehouse_location_slot s
+            JOIN warehouse_location l ON l.location_id = s.location_id
+            JOIN warehouse_zone z ON z.zone_id = l.zone_id
+            WHERE s.slot_code = #{slotCode}
+            LIMIT 1
+            """)
+    Map<String, Object> getLedgerSlotLabel(@Param("slotCode") String slotCode);
+
     @Update("""
             UPDATE warehouse_location_slot
             SET occupied = 1, material_id = #{materialId}, material_name = #{materialName},

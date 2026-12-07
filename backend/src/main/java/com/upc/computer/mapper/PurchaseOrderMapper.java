@@ -8,6 +8,11 @@ import java.util.Map;
 
 @Mapper
 public interface PurchaseOrderMapper {
+    @Select("SELECT * FROM purchase_order WHERE purchase_order_id=#{id} FOR UPDATE")
+    PurchaseOrder lockReceiptById(Long id);
+
+    @Select("SELECT * FROM purchase_order WHERE purchase_order_no=#{no} FOR UPDATE")
+    PurchaseOrder lockReceiptByNo(String no);
 
     @Select("SELECT DISTINCT supplier_name AS supplierName, MAX(supplier_contact) AS contactPerson, MAX(supplier_phone) AS contactPhone FROM purchase_order WHERE supplier_name IS NOT NULL AND supplier_name != '' GROUP BY supplier_name ORDER BY MAX(updated_at) DESC")
     List<Map<String, String>> selectDistinctSuppliers();

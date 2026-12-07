@@ -64,7 +64,7 @@
             <el-tag :type="statusTagType(row.inspectionStatus)" size="small">{{ row.inspectionStatusCn }}</el-tag>
           </div>
           <p>{{ row.materialName || '—' }}</p>
-          <p class="qc-order-card__meta">批次 {{ row.batchNo }} · 送检 {{ displayLotQty(row) }} 件</p>
+          <p class="qc-order-card__meta">批次 {{ row.batchNo }} · 送检批量 {{ displayLotQty(row) ?? '未记录' }}</p>
           <p v-if="row.workOrderNo" class="qc-order-card__meta">工单 {{ row.workOrderNo }}</p>
         </div>
       </div>
@@ -93,9 +93,9 @@
 
       <div v-if="isFinished" class="qc-flow-page__sample">
         <span>抽检数量</span>
-        <el-input-number v-model="sampleQuantity" :min="1" :max="lotQuantity" />
-        <span class="qc-flow-page__sample-lot">批次共 {{ lotQuantity }} 台</span>
-        <el-button link type="primary" @click="applyAqlSample">按 AQL 建议</el-button>
+        <el-input-number v-model="sampleQuantity" :min="1" :max="lotQuantity ?? undefined" />
+        <span class="qc-flow-page__sample-lot">送检批量 {{ lotQuantity ?? '未记录' }}</span>
+        <el-button link type="primary" :disabled="!lotQuantity" @click="applyAqlSample">按 AQL 建议</el-button>
       </div>
 
       <QcFiveStepWorkbench
@@ -229,7 +229,7 @@ import { moduleStatusType } from '@/constants/moduleStatus'
 import {
   fetchInspectionViews, fetchQualityKpi, fetchInspectionDetail,
   fetchInspectionItems, generateDefaultItems, saveInspectionItems,
-  evaluateInspection, passInspection, failInspection,
+  evaluateInspection, passInspection, failInspection, recheckPass, recheckFail,
   createIncomingInspection, updateInspectionSampling
 } from '@/api/quality'
 import request from '@/utils/request'
@@ -297,8 +297,7 @@ const categoryLabel = computed(() =>
 )
 
 const lotQuantity = computed(() => {
-  if (!selected.value) return 999
-  return Math.max(1, displayLotQty(selected.value))
+  return displayLotQty(selected.value)
 })
 
 const orderList = computed(() => {
@@ -499,7 +498,7 @@ async function selectOrder(row) {
   applyAqlSample()
   const savedSample = Number(row.sampleQuantity)
   const lot = displayLotQty(row)
-  if (savedSample > 0 && savedSample <= lot) {
+  if (savedSample > 0 && (lot==null || savedSample <= lot)) {
     sampleQuantity.value = savedSample
   }
   const [d, its] = await Promise.all([
@@ -519,11 +518,12 @@ function goInspect() {
 }
 
 function displayLotQty(row) {
-  return Number(row?.submitQty || row?.lotQuantity || row?.sampleQuantity || 0)
+  return row?.lotQuantity ?? row?.submitQty ?? null
 }
 
 function applyAqlSample() {
-  const lot = displayLotQty(selected.value) || 50
+  const lot = displayLotQty(selected.value)
+  if(!lot){sampleQuantity.value=Number(selected.value?.sampleQuantity)||1;return}
   let sample = 2
   if (lot <= 50) sample = Math.max(2, Math.ceil(lot * 0.1))
   else if (lot <= 200) sample = Math.ceil(lot * 0.08)
@@ -915,7 +915,8 @@ async function doPass() {
   const passedId = selected.value?.inspectionId
   try {
     await ensureReportSynced()
-    await passInspection(buildPassPayload())
+    const decide=normalizeInspectionStatus(selected.value)==='RECHECK_REQUIRED'?recheckPass:passInspection
+    await decide(buildPassPayload())
     ElMessage.success(isFinished.value
       ? '质检通过，已生成成品待入库任务，请仓储员到「入库 → 成品入库」确认'
       : '质检通过')
@@ -978,7 +979,8 @@ async function doFail() {
       payload.qualifiedQuantity = snap.qualifiedQuantity
       payload.unqualifiedQuantity = snap.unqualifiedQuantity ?? 0
     }
-    await failInspection(payload)
+    const decide=normalizeInspectionStatus(selected.value)==='RECHECK_REQUIRED'?recheckFail:failInspection
+    await decide(payload)
     ElMessage.success({
       message: '已登记至不合格品，可前往处置或发起复检',
       duration: 4000

@@ -8,6 +8,7 @@
     @filter-change="onFilterChange"
   >
     <template #header-actions>
+      <el-button v-if="operationsEnabled" size="small" @click="$router.push('/system/operations')">运行监控</el-button>
       <el-button
         class="global-ai-button"
         type="primary"
@@ -40,6 +41,7 @@ import { useRoleWorkbenchDashboard } from '@/composables/useRoleWorkbenchDashboa
 const { loading, data, load, days, onFilterChange } = useRoleWorkbenchDashboard('admin')
 const aiVisible = ref(false)
 const aiLoading = ref(false)
+const operationsEnabled = import.meta.env.VITE_TRAINING_OPERATIONS === 'true'
 </script>
 
 <style scoped>

@@ -7,7 +7,6 @@ import uuid
 from datetime import datetime, timezone
 
 from filelock import FileLock
-from ..indexing import atomic_json
 
 NODE_FIELDS = {
     'Order': ('customer_order', {'status'}),
@@ -15,6 +14,7 @@ NODE_FIELDS = {
     'Plan': ('production_plan', {'status'}),
     'WorkOrder': ('work_order', {'status', 'planned_quantity', 'completed_quantity'}),
     'Inspection': ('quality_inspection', {'status', 'sample_quantity', 'qualified_quantity', 'unqualified_quantity', 'revision'}),
+    'InspectionRound': ('quality_inspection_round', {'status', 'event_type', 'sample_quantity', 'qualified_quantity', 'unqualified_quantity'}),
     'Dispatch': ('dispatch_task', {'status', 'step_id', 'assigned_quantity', 'completed_quantity'}),
     'Report': ('work_report', {'status', 'completed_quantity', 'qualified_quantity', 'unqualified_quantity'}),
     'Receipt': ('inventory_transaction', {'status', 'quantity'}),
@@ -30,6 +30,10 @@ EDGE_FIELDS = {
     'REPORT_INSPECTED': ('Report', 'Inspection', 'quality_inspection'),
     'HAS_RECEIPT': ('WorkOrder', 'Receipt', 'inventory_transaction'),
     'INSPECTED_INBOUND': ('Inspection', 'Receipt', 'inventory_transaction'),
+    'HAS_ROUND': ('Inspection', 'InspectionRound', 'quality_inspection_round'),
+    'SENT_FOR_REPAIR': ('Inspection', 'Dispatch', 'quality_repair_link'),
+    'REPAIR_RETEST': ('Dispatch', 'Inspection', 'quality_repair_link'),
+    'RETEST_RESULT': ('InspectionRound', 'InspectionRound', 'quality_repair_link'),
 }
 
 
@@ -63,7 +67,7 @@ def validate_export(data, expected_order):
         if node['kind'] == 'Order' and pk != expected_order:
             raise ValueError('Cross-order source record')
         for name, value in node['properties'].items():
-            if name == 'status':
+            if name in {'status', 'event_type'}:
                 if not isinstance(value, str) or not re.fullmatch(r'[A-Z_]{1,32}', value):
                     raise ValueError('Invalid status code')
             elif (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
@@ -81,7 +85,7 @@ def validate_export(data, expected_order):
         pk = order_id(edge['source_id'])
         if (nodes[edge['source']]['kind'] != source_kind or nodes[edge['target']]['kind'] != target_kind or
                 edge['source_table'] != table or edge['id'] != edge['type']+':'+table+':'+pk or
-                (edge['type'] != 'PLANNED_AS' and nodes[edge['target']]['source_id'] != pk)):
+                (table not in {'production_plan_item', 'quality_repair_link'} and nodes[edge['target']]['source_id'] != pk)):
             raise ValueError('Invalid relationship provenance')
         seen.add(edge['id'])
     for missing in data['missingLinks']:
@@ -97,6 +101,7 @@ def _path(data_dir, order):
 
 
 def sync_business(data_dir, repository, packet, expected_order, *, synthetic):
+    from ..indexing import atomic_json
     order_id(expected_order)
     target = _path(data_dir, expected_order)
     target.parent.mkdir(exist_ok=True)

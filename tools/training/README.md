@@ -1,5 +1,17 @@
 # 核心生产流程隔离验收工具
 
+## 指挥中心实时刷新
+
+主管或管理员打开 `/production/command-center`。前端构建启用 `VITE_TRAINING_REALTIME=true`，后端启用 `mes.training.events.enabled` 和 `mes.training.realtime.enabled`，并配置实训 RabbitMQ 与前端允许来源。大屏复用应用的业务 WebSocket，收到提交事件、重连成功或切回页面时读取授权快照。可见页面每 30 秒也会刷新。四个今日指标按上海日期统计派工单、报工记录、判为合格的检验单和成品入库流水。
+
+在一次性实训副本运行以下浏览器验收。派工夹具会取消副本已有的在途派工并重置其设备与演示角色，可使用仓库的脱敏演示数据建立副本。脚本使用 Python 的 PyMySQL、requests 和 Playwright Chromium。已有浏览器可通过 `MES_TEST_CHROMIUM` 指定路径。将 `$trainingStage` 指向副本配置目录，将 `$accounts` 指向该副本的账号 CSV。
+
+```powershell
+py -3 tools/training/command-center-realtime-audit.py --disposable-copy --config "$trainingStage/stack-audit.json" --accounts "$accounts" --output "$trainingStage/checks/command-center-realtime.json"
+```
+
+在线浏览器验收关闭轮询，逐项核对业务事件、MySQL 单据、快照与页面数字。第二个浏览器保留 HTTP，单独切断 WebSocket，先等实际轮询，再恢复连接核对漏掉的入库记录。
+
 2026-11-30 的完整部署与总验收入口见 [部署说明](../../backend/deploy/training/README.md) 和 [总验收](../../docs/training/acceptance.md)。新环境使用 `mes-training-20261130` / MySQL 23306 / Redis 26380；下文早期 26379 副本步骤保留历史用途。两套配置不能互换。
 
 本轮构建/启动为 `Build-TrainingStack.ps1` / `Start-TrainingStack.ps1`。实时页面、通知/缓存/主从/集成故障、POI、指标、图谱和前端传输均有同目录专项审计脚本。`core-flow-audit.py --pause-after-dispatch` 保存派工状态，`--resume` 只接受原结果文件中的同一数据库/端口及派工阶段，用于图谱离线期间继续同一业务链。不要把这些夹具脚本当作生产数据整理工具。

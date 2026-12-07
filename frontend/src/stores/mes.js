@@ -806,8 +806,8 @@ export const useMesStore = defineStore('mes', {
     },
 
     // —— 仓储 ——
-    confirmInbound(taskId, operator, roleKey, slotCode) {
-      if (MES_LIVE_MODE) return this._live('confirmInbound', { taskId, slotCode }, operator, roleKey)
+    confirmInbound(taskId, operator, roleKey, slotCode, reviewVersion) {
+      if (MES_LIVE_MODE) return this._live('confirmInbound', { taskId, slotCode, reviewVersion }, operator, roleKey)
       const task = this.inboundTasks.find((t) => t.id === taskId)
       if (!task || task.status !== '待入库') return false
       task.status = '已入库'

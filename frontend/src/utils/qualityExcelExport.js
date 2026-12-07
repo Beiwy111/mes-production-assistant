@@ -96,7 +96,7 @@ export function exportInspectionReportExcel({ detail, items = [], aiReport = nul
  * 导出批次质检汇总表
  */
 export function exportInspectionBatchExcel(rows, filename = '质检记录汇总') {
-  const headers = ['质检单号', '物料/产品', '批次', '类别', '检验类型', '送检数', '合格数', '不良数', '合格率(%)', '状态', '检验时间']
+  const headers = ['质检单号', '物料/产品', '批次', '类别', '检验类型', '抽检数', '合格数', '不良数', '合格率(%)', '状态', '检验时间']
   const dataRows = (rows || []).map((r) => [
     r.inspectionNo,
     r.materialName,

@@ -1,0 +1,12 @@
+**
+!tools/
+!tools/training/
+!tools/training/graph-sync.py
+!backend/
+!backend/assistant/
+!backend/assistant/rag/
+!backend/assistant/rag/src/
+!backend/assistant/rag/src/mes_knowledge/
+!backend/assistant/rag/src/mes_knowledge/__init__.py
+!backend/assistant/rag/src/mes_knowledge/graph/
+!backend/assistant/rag/src/mes_knowledge/graph/*.py

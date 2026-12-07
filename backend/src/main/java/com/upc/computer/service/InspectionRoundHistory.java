@@ -26,6 +26,7 @@ public class InspectionRoundHistory {
 
     private final QualityInspectionRoundMapper rounds;
     private final JwtUtil jwt;
+    @org.springframework.beans.factory.annotation.Autowired private QualityTraceEvidence traceEvidence;
 
     public InspectionRoundHistory(QualityInspectionRoundMapper rounds, JwtUtil jwt) {
         this.rounds = rounds;
@@ -77,6 +78,7 @@ public class InspectionRoundHistory {
             throw new IllegalStateException("无法保存质检历史快照");
         }
         rounds.copyItems(id, key.longValue());
+        if (traceEvidence!=null) traceEvidence.captureDecision(id,key.longValue(),event);
     }
 
     private String signedUsername() {

@@ -8,6 +8,8 @@ import java.util.Map;
 
 @Mapper
 public interface InventoryBarcodeMapper {
+    @Select("SELECT * FROM inventory_barcode WHERE barcode_no=#{no} FOR UPDATE")
+    InventoryBarcode lockByNo(String no);
     @Select("""
             SELECT barcode_id AS barcodeId, barcode_no AS barcodeNo, material_id AS materialId, batch_no AS batchNo,
                    inventory_id AS inventoryId, quantity, remaining_quantity AS remainingQuantity,

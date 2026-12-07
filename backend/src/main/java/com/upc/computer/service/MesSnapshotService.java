@@ -18,6 +18,9 @@ import java.util.stream.Collectors;
  */
 @Service
 public class MesSnapshotService {
+    @Autowired(required=false)
+    private DispatchExceptionAudit supervisorDispatchAudit;
+    @Autowired private OperatorProductionTime operatorProductionTime;
 
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
@@ -438,12 +441,19 @@ public class MesSnapshotService {
                                                     Map<Long, Equipment> equipmentById,
                                                     MesRuntimeState runtime) {
         List<Map<String, Object>> list = new ArrayList<>();
+        Set<String> reassigned = supervisorDispatchAudit == null ? Set.of() : supervisorDispatchAudit.adjustedNumbers();
+        Set<String> paused = operatorProductionTime == null ? Set.of() : operatorProductionTime.pausedDispatchNumbers();
         for (DispatchTask d : dispatches) {
             WorkOrder wo = woById.get(d.getWorkOrderId());
             ProcessStep step = stepById.get(d.getStepId());
             Equipment eq = equipmentById.get(d.getEquipmentId());
             User op = userById.get(d.getOperatorId());
             Map<String, Object> extra = runtime.getExtras().getOrDefault("dispatch:" + d.getDispatchNo(), Map.of());
+            if (reassigned.contains(d.getDispatchNo())) {
+                // Retain picking/rework metadata; current ownership and equipment now come from the locked SQL assignment.
+                extra = new HashMap<>(extra);
+                for (String key : List.of("operator","operatorName","equipment","workshopName")) extra.remove(key);
+            }
 
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", d.getDispatchNo());
@@ -467,6 +477,7 @@ public class MesSnapshotService {
             m.put("equipmentId", d.getEquipmentId());
             m.put("dispatchId", d.getDispatchId());
             m.put("dispatchNo", d.getDispatchNo());
+            if (paused.contains(d.getDispatchNo())) m.put("productionPaused",true);
             m.put("operator", op != null ? op.getUsername()
                     : String.valueOf(extra.getOrDefault("operator", "")));
             m.put("operatorName", extra.getOrDefault("operatorName", op != null ? op.getRealName() : ""));

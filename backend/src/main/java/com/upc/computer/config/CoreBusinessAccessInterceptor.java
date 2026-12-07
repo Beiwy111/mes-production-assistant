@@ -21,9 +21,10 @@ public class CoreBusinessAccessInterceptor implements HandlerInterceptor {
                 ||path.matches("/quality/(inspection|nonconforming)/(insert|update|delete)/?")
                 ||path.equals("/mes/admin/release-occupancy");
         boolean write=!Set.of("GET","HEAD","OPTIONS").contains(req.getMethod());
+        boolean qualityHistory=Set.of("GET","HEAD").contains(req.getMethod()) && path.startsWith("/quality/reports/history/");
         boolean legacyWrite=path.matches("/(production|material)/[^/]+/(insert|update|delete)/?");
         // Old @RequestMapping writers also accept GET; they must never escape this gate.
-        if(!write&&!retired&&!legacyWrite) return true;
+        if(!write&&!retired&&!legacyWrite&&!qualityHistory) return true;
         String token=jwt.extractTokenFromHeader(req.getHeader("Authorization"));
         var session=token!=null&&jwt.validateToken(token)?auth.getLoginSession(token):null;
         if(session==null||session.getUserId()==null||session.getUsername()==null||session.getRoleCode()==null)
@@ -34,7 +35,8 @@ public class CoreBusinessAccessInterceptor implements HandlerInterceptor {
         if(path.equals("/mes/action")) return true; // Action-specific policy runs after JSON binding.
         String role=roleKey(session);
         if(role.equals("admin")) return true;
-        boolean allowed=path.startsWith("/quality/")?role.equals("quality"):
+        boolean allowed=qualityHistory?Set.of("quality","manager","planner").contains(role):
+                path.startsWith("/quality/")?role.equals("quality"):
                 path.startsWith("/warehouse/")?role.equals("warehouse"):
                 path.startsWith("/production/")?role.equals("planner"):
                 path.startsWith("/material/")?Set.of("planner","warehouse","purchase").contains(role):

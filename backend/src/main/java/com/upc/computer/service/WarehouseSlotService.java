@@ -13,16 +13,19 @@ import com.upc.computer.mapper.PurchaseOrderItemMapper;
 import com.upc.computer.mapper.PurchaseOrderMapper;
 import com.upc.computer.mapper.WarehouseLocationMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 @Service
 public class WarehouseSlotService {
@@ -118,8 +121,11 @@ public class WarehouseSlotService {
             inv.setCreatedAt(now);
             inv.setUpdatedAt(now);
             inventoryMapper.insertInventory(inv);
+        } else {
+            inv=inventoryMapper.lockById(inv.getInventoryId());
+            if(inv==null || !Objects.equals(inv.getMaterialId(),materialId) || !Objects.equals(inv.getBatchNo(),normalizedBatch)
+                    || !Objects.equals(inv.getLocationCode(),slotCode))throw new BusinessException(409,"库存记录已变化，请重新选择库位");
         }
-
         inv.setQuantityOnHand(safe(inv.getQuantityOnHand()).add(qty));
         inv.setQuantityAvailable(safe(inv.getQuantityAvailable()).add(qty));
         inv.setLastTransactionAt(now);
@@ -127,7 +133,7 @@ public class WarehouseSlotService {
         inventoryMapper.updateInventory(inv);
 
         occupySlot(slotCode, inv.getInventoryId(), materialId, mat.getMaterialName());
-        recordTransaction(inv, mat, transactionType, qty, remark, handlerId, purchaseOrderId, workOrderId, now, receiptNo);
+        recordTransaction(inv, transactionType, qty, remark, handlerId, purchaseOrderId, workOrderId, now, receiptNo);
         return inv;
     }
 
@@ -164,20 +170,28 @@ public class WarehouseSlotService {
     }
 
     public String formatSlotLabel(String locationCode) {
+        return formatSlotLabel(locationCode, this::safeSlotDetail);
+    }
+
+    String formatLedgerSlotLabel(String locationCode) {
+        try {
+            return formatSlotLabel(locationCode, code -> warehouseLocationMapper.getLedgerSlotLabel(code));
+        } catch (DataAccessException error) {
+            // Older schemas can lack the slot directory. A lost connection must reach the replica retry.
+            if (error.getMostSpecificCause() instanceof SQLException sql
+                    && ("42S02".equals(sql.getSQLState()) || "42S22".equals(sql.getSQLState()))) {
+                return locationCode;
+            }
+            throw error;
+        }
+    }
+
+    private String formatSlotLabel(String locationCode, Function<String, Map<String, Object>> lookup) {
         if (locationCode == null || locationCode.isBlank()) {
             return "—";
         }
-        try {
-            Map<String, Object> slot = safeSlotDetail(locationCode);
-            if (slot != null) {
-                return buildLabel(slot);
-            }
-        } catch (Exception e) {
-            if (!isMissingSchema(e)) {
-                throw e;
-            }
-        }
-        return locationCode;
+        Map<String, Object> slot = lookup.apply(locationCode);
+        return slot == null ? locationCode : buildLabel(slot);
     }
 
     public String resolveZoneCodeForMaterial(Material mat) {
@@ -207,7 +221,8 @@ public class WarehouseSlotService {
             if (!List.of("APPROVED", "SUBMITTED", "DRAFT", "PART_RECEIVED").contains(status)) {
                 continue;
             }
-            List<PurchaseOrderItem> items = purchaseOrderItemMapper.listByOrderIdWithMaterial(order.getPurchaseOrderId());
+            List<PurchaseOrderItem> items = purchaseOrderItemMapper.listByOrderIdWithMaterial(order.getPurchaseOrderId())
+                    .stream().filter(item -> outstandingReceipt(item).signum() > 0).toList();
             if (items.isEmpty()) {
                 continue;
             }
@@ -223,7 +238,7 @@ public class WarehouseSlotService {
                 line.put("materialId", item.getMaterialId());
                 line.put("materialCode", item.getMaterialCode());
                 line.put("materialName", item.getMaterialName());
-                line.put("quantity", item.getQuantity());
+                line.put("quantity", outstandingReceipt(item));
                 line.put("unit", item.getUnit());
                 Material mat = item.getMaterialId() != null ? materialMapper.getMaterialById(item.getMaterialId()) : null;
                 line.put("zoneCode", resolveZoneCodeForMaterial(mat));
@@ -265,35 +280,39 @@ public class WarehouseSlotService {
         }
     }
 
-    private void recordTransaction(Inventory inv, Material mat, String transactionType, BigDecimal qty,
+    public void recordPurchaseReceipt(Inventory inv, BigDecimal quantity, PurchaseOrder order, Long handlerId, LocalDateTime now) {
+        recordTransaction(inv, "PURCHASE_IN", quantity, "采购到货 " + order.getPurchaseOrderNo(),
+                handlerId, order.getPurchaseOrderId(), null, now, null);
+    }
+
+    void recordTransaction(Inventory inv, String transactionType, BigDecimal qty,
                                    String remark, Long handlerId, Long purchaseOrderId, Long workOrderId,
                                    LocalDateTime now, String receiptNo) {
-        try {
-            InventoryTransaction tx = new InventoryTransaction();
-            tx.setTransactionNo(receiptNo != null ? receiptNo : "TX" + System.currentTimeMillis() + "-" + Objects.hash(inv.getInventoryId(), now));
-            tx.setInventoryId(inv.getInventoryId());
-            tx.setMaterialId(mat.getMaterialId());
-            tx.setTransactionType(transactionType);
-            tx.setQuantity(qty);
-            tx.setWarehouseCode(inv.getWarehouseCode());
-            tx.setLocationCode(inv.getLocationCode());
-            tx.setBatchNo(inv.getBatchNo());
-            tx.setRelatedPurchaseOrderId(purchaseOrderId);
-            tx.setRelatedWorkOrderId(workOrderId);
-            tx.setHandledBy(handlerId);
-            tx.setHandledAt(now);
-            tx.setRemark(remark);
-            tx.setCreatedAt(now);
-            inventoryTransactionMapper.insertTransaction(tx);
-        } catch (RuntimeException failure) {
-            // Core product inbound cannot commit stock without its durable receipt.
-            if (receiptNo != null) throw failure;
-            // Retain the existing legacy behavior for unrelated purchase flows in this stage.
-        }
+        InventoryTransaction tx = new InventoryTransaction();
+        tx.setTransactionNo(receiptNo != null ? receiptNo : "TX-" + java.util.UUID.randomUUID());
+        tx.setInventoryId(inv.getInventoryId());
+        tx.setMaterialId(inv.getMaterialId());
+        tx.setTransactionType(transactionType);
+        tx.setQuantity(qty);
+        tx.setWarehouseCode(inv.getWarehouseCode());
+        tx.setLocationCode(inv.getLocationCode());
+        tx.setBatchNo(inv.getBatchNo());
+        tx.setRelatedPurchaseOrderId(purchaseOrderId);
+        tx.setRelatedWorkOrderId(workOrderId);
+        tx.setHandledBy(handlerId);
+        tx.setHandledAt(now);
+        tx.setRemark(remark);
+        tx.setCreatedAt(now);
+        inventoryTransactionMapper.insertTransaction(tx);
     }
 
     private static BigDecimal safe(BigDecimal value) {
         return value != null ? value : BigDecimal.ZERO;
+    }
+
+    public static BigDecimal outstandingReceipt(PurchaseOrderItem item) {
+        return "CANCELLED".equals(item.getItemStatus()) ? BigDecimal.ZERO
+                : safe(item.getQuantity()).subtract(safe(item.getReceivedQuantity())).max(BigDecimal.ZERO);
     }
 
     private static String text(Object value) {

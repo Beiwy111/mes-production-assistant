@@ -1,6 +1,11 @@
 import request from '@/utils/request'
 import { postMesAction } from '@/api/mes'
 
+const rescheduleUrl = (planNo, action) => '/mes/planner/reschedule/' + encodeURIComponent(planNo) + '/' + action
+export const planRescheduleOptions = planNo => request.post(rescheduleUrl(planNo, 'options'), {}, { silent: true })
+export const previewPlanReschedule = (planNo, scenario) => request.post(rescheduleUrl(planNo, 'preview'), scenario, { silent: true })
+export const confirmPlanReschedule = (planNo, review) => request.post(rescheduleUrl(planNo, 'confirm'), review, { silent: true })
+
 export function fetchProcessSnapshot() {
   return request.get('/production/process/snapshot')
 }

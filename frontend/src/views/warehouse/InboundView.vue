@@ -47,8 +47,15 @@
       </el-alert>
     </template>
     <template #detail-extra>
+      <el-alert v-if="confirmationError" type="error" :closable="false" :title="confirmationError" />
       <el-alert v-if="selected?.verificationRequired" type="warning" :closable="false" :title="selected.verificationHint" />
       <div v-if="selected?.status === '待入库'" class="inbound-slot">
+        <div class="inbound-slot__head">
+          <strong>质检放行复核</strong>
+          <el-button link type="primary" :loading="reviewing" :disabled="confirming" @click="loadReview(selected.id)">刷新放行状态</el-button>
+        </div>
+        <p v-if="review?.inspectionNo">{{ review.inspectionNo }} · 批量 {{ review.lot ?? '待核' }} · 抽检 {{ review.sample ?? '待核' }} · 可入库 {{ review.released ?? '待核' }}</p>
+        <el-alert v-if="review" :type="review.allowed ? 'success' : 'warning'" :title="review.message" :closable="false" />
         <div class="inbound-slot__head">
           <span class="inbound-slot__label">存放库位</span>
           <el-button link type="primary" @click="router.push('/warehouse/location-map')">查看库位图</el-button>
@@ -62,7 +69,7 @@
         type="primary"
         size="small"
         :loading="confirming"
-        :disabled="!selectedSlot || selected.verificationRequired"
+        :disabled="!selectedSlot || reviewing || !review?.allowed || selected.verificationRequired"
         @click="confirm"
       >确认入库</el-button>
       <el-button v-if="selected" type="danger" size="small" plain @click="removeInbound(selected)">删除任务</el-button>
@@ -81,6 +88,7 @@ import { useMesDelete } from '@/composables/useMesDelete'
 import MesPageShell from '@/components/mes/MesPageShell.vue'
 import StatusBadge from '@/components/mes/StatusBadge.vue'
 import LocationSlotPicker from '@/components/warehouse/LocationSlotPicker.vue'
+import { reviewInboundRelease } from '@/api/warehouse'
 
 const router = useRouter()
 const mes = useMesStore()
@@ -90,6 +98,10 @@ const confirming = ref(false)
 const lastBarcode = ref(null)
 const lastSlotLabel = ref('')
 const selectedSlot = ref('')
+const review = ref(null)
+const reviewing = ref(false)
+const confirmationError = ref('')
+let reviewSequence = 0
 const { selected, onRowClick } = useMesFilter(computed(() => mes.pendingInbound), ['id'])
 const rows = computed(() => detailRows(selected.value, [
   { key: 'orderId', label: '订单' }, { key: 'workOrderId', label: '工单' },
@@ -97,8 +109,25 @@ const rows = computed(() => detailRows(selected.value, [
   { key: 'batchNo', label: '批次' }, { key: 'status', label: '状态' }
 ]))
 
-watch(selected, () => {
+async function loadReview(id) {
+  const sequence = ++reviewSequence
+  review.value = null
+  reviewing.value = !!id
+  if (!id) return
+  try {
+    const result = await reviewInboundRelease(id)
+    if (sequence === reviewSequence) review.value = result
+  } catch (error) {
+    if (sequence === reviewSequence) review.value = { allowed: false, message: error.message }
+  } finally {
+    if (sequence === reviewSequence) reviewing.value = false
+  }
+}
+
+watch(() => selected.value?.id, id => {
   selectedSlot.value = ''
+  if (id) confirmationError.value = ''
+  loadReview(id)
 })
 
 onMounted(() => {
@@ -106,28 +135,34 @@ onMounted(() => {
 })
 
 async function confirm() {
-  if (!selected.value || confirming.value) return
+  if (!selected.value || confirming.value || !review.value?.allowed || !review.value.version) return
   if (!selectedSlot.value) {
     ElMessage.warning('请先选择存放库位')
     return
   }
   const taskId = selected.value.id
+  const slot = selectedSlot.value
+  confirmationError.value = ''
   confirming.value = true
   try {
     const result = await mes.confirmInbound(
       taskId,
       userStore.userInfo?.username,
       userStore.roleKey,
-      selectedSlot.value
+      slot, review.value.version
     )
     lastBarcode.value = result?.barcodeNo ? result : null
-    lastSlotLabel.value = selectedSlot.value
+    lastSlotLabel.value = slot
     ElMessage.success(lastBarcode.value?.barcodeNo
       ? `入库成功，已生成条码 ${lastBarcode.value.barcodeNo}`
       : '入库成功，库存与库位图已更新')
     selectedSlot.value = ''
-  } catch {
-    // 全局 request 拦截器已提示后端错误
+  } catch (error) {
+    confirmationError.value = error.message
+    lastBarcode.value = null
+    selectedSlot.value = ''
+    await loadReview(selected.value?.id)
+    await mes.hydrateFromApi({ force: true }).catch(() => {})
   } finally {
     confirming.value = false
   }

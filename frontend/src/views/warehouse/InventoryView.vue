@@ -30,9 +30,13 @@
           <div class="catalog-toolbar">
             <div class="catalog-toolbar__left">
               <div class="catalog-toolbar__title">出入库记录</div>
-              <span class="catalog-toolbar__meta">共 {{ filteredFlows.length }} 条流水</span>
+              <span class="catalog-toolbar__meta">共 {{ filteredFlows.length }} 条</span>
             </div>
             <div class="catalog-toolbar__filters">
+              <el-radio-group v-model="flowSource" aria-label="记录来源">
+                <el-radio-button value="ledger">库存过账流水</el-radio-button>
+                <el-radio-button value="operations">业务操作记录</el-radio-button>
+              </el-radio-group>
               <el-input v-model="flowKeyword" clearable placeholder="物料编码 / 名称 / 单据" style="width: 240px" />
               <el-select v-model="flowDirection" clearable placeholder="方向" style="width: 120px">
                 <el-option label="入库" value="入" />
@@ -75,6 +79,9 @@
           </div>
         </div>
       </el-tab-pane>
+      <el-tab-pane label="库存异常联查" name="reconcile" lazy>
+        <InventoryReconciliation />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -83,6 +90,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import CatalogSection from './components/InventoryCatalogSection.vue'
+import InventoryReconciliation from './components/InventoryReconciliation.vue'
 import { fetchWarehouseCatalog, fetchWarehouseTransactions } from '@/api/warehouse'
 import { formatCompactDateTime } from '@/utils/formatCompactDateTime'
 import { useMesStore } from '@/stores/mes'
@@ -98,6 +106,7 @@ const rawKeyword = ref('')
 const finishedCategory = ref('')
 const rawCategory = ref('')
 const flowKeyword = ref('')
+const flowSource = ref('ledger')
 const flowDirection = ref('')
 
 const finishedRows = computed(() =>
@@ -107,40 +116,15 @@ const rawRows = computed(() =>
   catalogRows.value.filter((row) => row.warehouseCategory !== 'FINISHED')
 )
 
-const mergedFlows = computed(() => {
-  const runtime = (mes.stockFlows || []).map((row) => ({
-    id: row.id,
-    flowType: row.flowType,
-    materialCode: row.materialCode || '',
-    materialName: row.materialName || '',
-    direction: row.direction || '入',
-    quantity: row.quantity || 0,
-    warehouseCode: row.warehouseCode || '',
-    batchNo: row.batchNo || '',
-    refNo: row.refNo || '',
-    operator: row.operator || '',
-    createdAt: row.createdAt || ''
-  }))
-  const db = transactionRows.value || []
-  const seen = new Set()
-  const list = []
-  for (const row of [...runtime, ...db]) {
-    const key = row.id || `${row.flowType}-${row.materialCode}-${row.createdAt}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    list.push(row)
-  }
-  return list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-})
-
 const filteredFlows = computed(() => {
   const kw = flowKeyword.value.trim().toLowerCase()
-  return mergedFlows.value.filter((row) => {
+  const rows = flowSource.value === 'ledger' ? transactionRows.value : mes.stockFlows || []
+  return rows.filter((row) => {
     if (flowDirection.value && row.direction !== flowDirection.value) return false
     if (!kw) return true
-    return [row.flowType, row.materialCode, row.materialName, row.refNo, row.operator]
+    return [row.id, row.flowType, row.materialCode, row.materialName, row.batchNo, row.refNo, row.operator]
       .some((v) => String(v || '').toLowerCase().includes(kw))
-  })
+  }).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)))
 })
 
 async function loadData() {
@@ -163,7 +147,7 @@ onMounted(loadData)
 watch(
   () => route.query.tab,
   (tab) => {
-    if (tab === 'flow' || tab === 'raw' || tab === 'finished') {
+    if (['flow', 'raw', 'finished', 'reconcile'].includes(tab)) {
       activeTab.value = tab
     }
   },

@@ -28,6 +28,9 @@ public interface QualityService {
     List<Map<String, Object>> listInspectionViews();
     Map<String, Object> getInspectionDetail(Long inspectionId);
     List<Map<String, Object>> listNonconformingViews();
+    List<Map<String, Object>> listHistoricalInspectionViews(String category);
+    List<Map<String, Object>> listCompletedNonconformingViews(String category);
+    Map<String, Object> getHistoricalInspectionDetail(String category, long inspectionId);
     List<Map<String, Object>> listRecheckViews();
     Map<String, Object> inspectionKpi();
 
