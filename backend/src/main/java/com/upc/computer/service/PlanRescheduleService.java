@@ -38,6 +38,8 @@ public class PlanRescheduleService {
     private final ObjectMapper json;
     private final MesSnapshotService snapshots;
     private final ObjectProvider<TrainingEvents> events;
+    @org.springframework.beans.factory.annotation.Autowired
+    private OrderLineAllocationGuard allocationGuard;
     public PlanRescheduleService(PlanRescheduleData data,JdbcTemplate db,MesPlannerSchedulingService scheduling,ProductionPlanHistoryMapper history,
                                  ObjectMapper json,MesSnapshotService snapshots,ObjectProvider<TrainingEvents> events) {
         this.data=data;this.db=db;this.scheduling=scheduling;this.history=history;this.json=json;this.snapshots=snapshots;this.events=events;
@@ -111,6 +113,8 @@ public class PlanRescheduleService {
             throw new BusinessException(409,"请先生成重排预览");
         String reason=input.reason()==null?"":input.reason().strip();
         if(reason.isEmpty()||reason.length()>500)throw new BusinessException(400,"请填写 1 至 500 字的调整原因");
+        if(input.scenario()!=null && "URGENT".equals(input.scenario().type()))
+            allocationGuard.lockOrderLine(input.scenario().urgentLineId());
         if(db.queryForList("SELECT plan_id FROM production_plan WHERE plan_no=? FOR UPDATE",anchor).isEmpty())
             throw new BusinessException(409,"原计划已变化，请重新预览");
         Preview fresh=calculate(anchor,input.scenario());
@@ -156,6 +160,7 @@ public class PlanRescheduleService {
     }
 
     private String insertRush(ProposedPlan p,String reason,LoginResponse actor) {
+        allocationGuard.requireCapacity(p.lineId(),p.quantity());
         String no=scheduling.nextPlanNo();
         String prefix=no.substring(0,8);
         int suffix=Integer.parseInt(no.substring(8));

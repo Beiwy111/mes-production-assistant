@@ -69,7 +69,7 @@
             开始生产
           </el-button>
           <el-button
-            v-if="canSubmitQc(row)"
+            v-if="canSubmitQc(row) && !hasPending(row.id)"
             link
             type="primary"
             @click="selectAndSubmitQc(row)"
@@ -92,7 +92,7 @@
       <el-button v-if="selected.status === '已分配'" type="primary" @click="acceptSelected">接收派工</el-button>
       <el-button v-if="selected.status === '已接收'" type="success" @click="startSelected">开始生产</el-button>
       <el-button
-        v-if="canSubmitQc(selected)"
+        v-if="canSubmitQc(selected) && !pendingReport"
         type="warning"
         size="large"
         @click="submitQc"
@@ -102,18 +102,23 @@
     </div>
 
     <div v-if="selected && canReport" class="opwb__form">
-      <div class="opwb__form-hd">提交报工 · {{ selected.workOrderNo || selected.workOrderId }}</div>
+      <div class="opwb__form-hd">{{ pendingReport ? '确认上次报工结果' : '提交报工' }} · {{ selected.workOrderNo || selected.workOrderId }}</div>
+      <el-alert v-if="pendingReport" type="warning" :closable="false" title="上次报工结果尚未确认，已保留原内容。请重试确认；如内容有误可修正，修正仍沿用同一次请求。若原报工已提交，请恢复原内容确认。" />
+      <el-alert v-if="correctionMode" type="info" :closable="false" title="正在修正上次报工。若原报工已入账，系统会拒绝不同内容；请恢复原内容确认。" />
+      <el-button v-if="pendingReport && !correctionMode" :disabled="reportSubmitting" @click="beginCorrection">修正内容（沿用原请求）</el-button>
+      <el-button v-if="pendingReport" :disabled="reportSubmitting" @click="restoreOriginalReport">恢复原内容并确认</el-button>
       <el-form label-width="100px" size="default">
         <el-row :gutter="16">
           <el-col :span="8">
             <el-form-item label="生产数量" required>
-              <el-input-number v-model="form.reportQty" :min="1" :max="remainQty" style="width:100%" />
+              <el-input-number v-model="form.reportQty" :min="1" :max="pendingReport ? Math.max(pendingReport.reportQty, correctionMode ? remainQty : 1) : remainQty" :disabled="!!pendingReport && !correctionMode" style="width:100%" />
             </el-form-item>
           </el-col>
           <el-col :span="8">
             <el-form-item label="开始时间" required>
               <el-date-picker
                 v-model="form.startTime"
+                :disabled="!!pendingReport && !correctionMode"
                 type="datetime"
                 placeholder="选择开始时间"
                 value-format="YYYY-MM-DD HH:mm:ss"
@@ -125,6 +130,7 @@
             <el-form-item label="结束时间">
               <el-date-picker
                 v-model="form.endTime"
+                :disabled="!!pendingReport && !correctionMode"
                 type="datetime"
                 placeholder="留空取提交时间"
                 value-format="YYYY-MM-DD HH:mm:ss"
@@ -134,13 +140,13 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="备注">
-              <el-input v-model="form.remark" placeholder="可选" />
+              <el-input v-model="form.remark" :disabled="!!pendingReport && !correctionMode" placeholder="可选" />
             </el-form-item>
           </el-col>
         </el-row>
-        <el-button type="primary" size="large" :loading="reportSubmitting" @click="submit">提交报工</el-button>
+        <el-button type="primary" size="large" :loading="reportSubmitting" @click="submit">{{ correctionMode ? '提交修正并确认' : pendingReport ? '重试确认报工' : '提交报工' }}</el-button>
         <el-button
-          v-if="canSubmitQc(selected)"
+          v-if="canSubmitQc(selected) && !pendingReport"
           type="warning"
           size="large"
           @click="submitQc"
@@ -185,7 +191,7 @@ const { loginUsername, operatorUsername, binding, operatorDisplayName } = useOpe
 const myDispatches = computed(() => mes.myDispatches(operatorUsername.value))
 const activeDispatches = computed(() =>
   myDispatches.value.filter((d) =>
-    DISPATCH_ACTIVE.includes(d.status) && dispatchMatchesStage(d, props.station)
+    (DISPATCH_ACTIVE.includes(d.status) || hasPending(d.id)) && dispatchMatchesStage(d, props.station)
   )
 )
 
@@ -193,7 +199,26 @@ const currentTask = computed(() => pickCurrentDispatch(activeDispatches.value, f
 const selected = ref(null)
 const form = reactive({ reportQty: 10, startTime: '', endTime: '', remark: '' })
 const reportSubmitting = ref(false)
-const reportRetry = createWorkReportRetry(loginUsername.value)
+const correctionMode = ref(false)
+let reportRetry = createWorkReportRetry(loginUsername.value)
+const retryRevision = ref(0)
+function hasPending(id) {
+  retryRevision.value
+  return reportRetry.hasPendingFor(id)
+}
+const pendingReport = computed(() => {
+  retryRevision.value
+  return selected.value ? reportRetry.restore(selected.value.id) : null
+})
+watch(loginUsername, () => {
+  reportRetry = createWorkReportRetry(loginUsername.value)
+  retryRevision.value++
+  clock.value = null
+  const list = activeDispatches.value
+  selected.value = list.find(d => d.id === route.query.dispatch) || pickCurrentDispatch(list, false) || null
+  resetFormDefaults(selected.value)
+  reportSubmitting.value = false
+}, { flush: 'sync' })
 const receiptRevision=ref(0)
 
 function onTiming(info) {
@@ -203,6 +228,7 @@ function onTiming(info) {
 }
 
 function resetFormDefaults(task) {
+  correctionMode.value = false
   const pending = task && reportRetry.restore(task.id)
   if (pending) {
     form.reportQty = pending.reportQty
@@ -254,10 +280,10 @@ watch(() => props.station?.id, () => {
 })
 
 const canReport = computed(() =>
-  selected.value
-  && !(clock.value?.dispatchNo===selected.value.id ? clock.value.paused || clock.value.quantitiesMatch===false : selected.value.productionPaused)
+  selected.value && (hasPending(selected.value.id) || (
+  !(clock.value?.dispatchNo===selected.value.id ? clock.value.paused || clock.value.quantitiesMatch===false : selected.value.productionPaused)
   && DISPATCH_REPORTABLE.includes(selected.value.status)
-  && selected.value.completedQty < selected.value.planQty
+  && selected.value.completedQty < selected.value.planQty))
 )
 
 const prepHint = computed(() => {
@@ -330,8 +356,26 @@ function progressText(row) {
   return '工序完成'
 }
 
+function beginCorrection() {
+  if (!selected.value || reportSubmitting.value || !pendingReport.value) return
+  correctionMode.value = true
+}
+
+async function restoreOriginalReport() {
+  if (!selected.value || reportSubmitting.value) return
+  reportRetry.restoreOriginal(selected.value.id)
+  retryRevision.value++
+  resetFormDefaults(selected.value)
+  await submit()
+}
+
 async function submit() {
   if (!selected.value || reportSubmitting.value) return
+  const retry = reportRetry
+  const account = loginUsername.value
+  const operator = operatorUsername.value
+  const hadPending = retry.hasPendingFor(selected.value.id)
+  if (!hadPending && !canReport.value) return
   if (!form.startTime) {
     ElMessage.warning('请填写实际报工开始时间')
     return
@@ -345,16 +389,21 @@ async function submit() {
     return
   }
   const dispatchId = selected.value.id
-  const payload = reportRetry.prepare({ ...form, dispatchId, operatorName: operatorDisplayName.value })
+  const fields = { ...form, dispatchId, operatorName: operatorDisplayName.value }
+  const payload = correctionMode.value && hadPending ? retry.correct(fields) : retry.prepare(fields)
+  correctionMode.value = false
+  retryRevision.value++
   reportSubmitting.value = true
   try {
     const rpt = await mes.submitReport(
       payload,
-      operatorUsername.value,
+      operator,
       'operator'
     )
     if (rpt) {
-      reportRetry.complete(payload.requestId)
+      if (loginUsername.value !== account || reportRetry !== retry) return
+      retry.complete(payload.requestId)
+      retryRevision.value++
       receiptRevision.value++
       ElMessage.success('报工已提交')
       const updated = mes.dispatches.find((d) => d.id === dispatchId)
@@ -377,12 +426,15 @@ async function submit() {
         }
       }
     } else {
-      ElMessage.warning('报工失败，请确认派工状态')
+      if (loginUsername.value !== account || reportRetry !== retry) return
+      ElMessage.warning('报工结果仍未确认，请保留原内容重试确认')
     }
   } catch (e) {
-    ElMessage.error(e?.message || '报工失败')
+    if (loginUsername.value === account && reportRetry === retry) {
+      ElMessage.warning('报工结果尚未确认，已保留原内容，请重试确认：' + (e?.message || '连接失败'))
+    }
   } finally {
-    reportSubmitting.value = false
+    if (loginUsername.value === account && reportRetry === retry) reportSubmitting.value = false
   }
 }
 

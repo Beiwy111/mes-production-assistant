@@ -40,7 +40,6 @@ public class CoreReviewVersions {
     public void lockPendingOrders(){jdbc.queryForList("SELECT order_id FROM customer_order WHERE audit_status IN ('APPROVED','PLAN_PENDING') ORDER BY order_id FOR UPDATE");}
     public void lockPlanOrder(String planNo){jdbc.queryForList("SELECT o.order_id FROM customer_order o JOIN production_plan p ON p.source_order_id=o.order_id WHERE p.plan_no=? FOR UPDATE",planNo);}
     public void lockOrders(List<String> orders){
-        for(String order:orders.stream().filter(Objects::nonNull).distinct().sorted().toList())
-            jdbc.queryForList("SELECT order_id FROM customer_order WHERE order_no=? FOR UPDATE",order);
+        new OrderLineAllocationGuard(jdbc).lockOrders(orders);
     }
 }

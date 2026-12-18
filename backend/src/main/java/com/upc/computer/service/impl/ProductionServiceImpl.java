@@ -19,10 +19,15 @@ import com.upc.computer.entity.WorkProgress;
 import com.upc.computer.mapper.WorkProgressMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import com.upc.computer.service.OrderLineAllocationGuard;
 import java.util.ArrayList;
 
 @Service
 public class ProductionServiceImpl implements ProductionService {
+
+    @Autowired
+    private OrderLineAllocationGuard allocationGuard;
 
     @Autowired
     private ProductionPlanMapper productionPlanMapper;
@@ -68,7 +73,9 @@ public class ProductionServiceImpl implements ProductionService {
 
     // 修改生产计划
     @Override
+    @Transactional
     public void updatePlan(ProductionPlan plan) {
+        allocationGuard.validatePlanUpdate(plan);
         productionPlanMapper.updatePlan(plan);
     }
 
@@ -92,13 +99,17 @@ public class ProductionServiceImpl implements ProductionService {
 
     // 新增计划明细
     @Override
+    @Transactional
     public void insertPlanItem(ProductionPlanItem planItem) {
+        allocationGuard.preparePlanItemWrite(planItem, false);
         productionPlanItemMapper.insertPlanItem(planItem);
     }
 
     // 修改计划明细
     @Override
+    @Transactional
     public void updatePlanItem(ProductionPlanItem planItem) {
+        allocationGuard.preparePlanItemWrite(planItem, true);
         productionPlanItemMapper.updatePlanItem(planItem);
     }
 

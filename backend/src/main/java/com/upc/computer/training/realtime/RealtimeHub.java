@@ -41,9 +41,13 @@ public class RealtimeHub extends TextWebSocketHandler implements AutoCloseable {
     }
     private boolean visible(BusinessEvent event,LoginResponse actor){
         String role=actor.getRoleCode().toUpperCase(Locale.ROOT);
-        var production=Set.of("production.plan.submitted","production.dispatch.created","production.dispatch.reminded","production.reported","quality.inspection.submitted","quality.inspection.passed","quality.inspection.changed","warehouse.inbound.confirmed");
+        var production=Set.of("production.plan.submitted","production.plan.rescheduled","production.dispatch.created","production.dispatch.reminded","production.dispatch.reassigned","production.reported","quality.inspection.submitted","quality.inspection.passed","quality.inspection.changed","warehouse.inbound.confirmed");
         if(production.contains(event.eventType())&&Set.of("ADMIN","MANAGER").contains(role))return true;
-        if(role.equals("PLANNER")&&Set.of("production.plan.submitted","production.reported","warehouse.inbound.confirmed").contains(event.eventType()))return true;
+        if(role.equals("PLANNER")&&Set.of("production.plan.submitted","production.plan.rescheduled","production.dispatch.reassigned","production.reported","warehouse.inbound.confirmed").contains(event.eventType()))return true;
+        // The replaced owner needs a refresh hint, not the new owner's inbox notification or business payload.
+        if(role.equals("OPERATOR")&&"production.dispatch.reassigned".equals(event.eventType())&&event.data()!=null
+                &&actor.getUsername()!=null&&!actor.getUsername().isBlank()
+                &&actor.getUsername().equals(event.data().get("previousOperator")))return true;
         return event.recipients()!=null&&event.recipients().stream().anyMatch(t->(t.role().equalsIgnoreCase(role)||t.role().equals("ALL"))&&(t.username()==null||t.username().isBlank()||t.username().equals(actor.getUsername())));
     }
     public void broadcast(BusinessEvent event){

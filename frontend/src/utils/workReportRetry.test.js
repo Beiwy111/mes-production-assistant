@@ -23,11 +23,11 @@ test('retry keeps the same report request id after a failed response', () => {
   assert.equal(first.requestId, second.requestId)
 })
 
-test('a successful submission or edited report gets a new request id', () => {
+test('edits preserve uncertain submission; only acknowledgement permits a new request id', () => {
   const retry = createWorkReportRetry()
   const first = retry.prepare({ dispatchId: 'DT1', reportQty: 3 })
   const edited = retry.prepare({ dispatchId: 'DT1', reportQty: 4 })
-  assert.notEqual(edited.requestId, first.requestId)
+  assert.deepEqual(edited, first)
   retry.complete(edited.requestId)
   assert.notEqual(retry.prepare({ dispatchId: 'DT1', reportQty: 4 }).requestId, edited.requestId)
 })
@@ -70,4 +70,18 @@ test('restored form is independent and acknowledging another station does not di
   assert.equal(retry.prepare(retry.restore('A')).requestId, first.requestId)
   retry.complete(first.requestId)
   assert.equal(retry.restore('A'), null)
+})
+
+test('explicit correction and restoration retain the original identity and survive reload', () => {
+  const entries=new Map()
+  const storage={getItem:k=>entries.get(k),setItem:(k,v)=>entries.set(k,v),removeItem:k=>entries.delete(k)}
+  const retry=createWorkReportRetry('li',storage)
+  const original=retry.prepare({dispatchId:'D1',reportQty:6,startTime:'bad'})
+  const corrected=retry.correct({dispatchId:'D1',reportQty:4,startTime:'08:00'})
+  assert.equal(corrected.requestId,original.requestId)
+  assert.equal(corrected.reportQty,4)
+  const reloaded=createWorkReportRetry('li',storage)
+  assert.deepEqual(reloaded.prepare({dispatchId:'D1',reportQty:1}),corrected)
+  reloaded.restoreOriginal('D1')
+  assert.deepEqual(reloaded.prepare({dispatchId:'D1'}),original)
 })

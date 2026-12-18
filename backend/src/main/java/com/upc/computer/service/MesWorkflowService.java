@@ -35,6 +35,7 @@ public class MesWorkflowService {
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter YM_FMT = DateTimeFormatter.ofPattern("yyyyMM");
     @Autowired(required=false) private CoreReviewVersions reviewVersions;
+    @Autowired private OrderLineAllocationGuard allocationGuard;
     @Autowired(required=false) private LegacyInboundSourceResolver legacyInboundSources;
 
     private static final String DISPATCH_PICK_READY = "dispatchPickReady";
@@ -619,10 +620,16 @@ public class MesWorkflowService {
     private Map<String, Object> createPlan(Map<String, Object> p, String operator, String roleKey) {
         String orderNo = str(p, "orderId");
         if(reviewVersions!=null){reviewVersions.lockOrders(List.of(orderNo));reviewVersions.requireCurrent(str(p,"reviewVersion"));}
+        allocationGuard.lockOrders(List.of(orderNo));
         CustomerOrder order = findOrderByNo(orderNo);
         if (order == null || !List.of("PLAN_PENDING", "APPROVED").contains(order.getAuditStatus())) {
             throw new BusinessException("订单状态不允许创建计划，请确认订单已审核通过并处于待计划状态");
         }
+        CustomerOrderItem orderItem = firstOrderItem(order.getOrderId());
+        if (orderItem == null || orderItem.getQuantity() == null)
+            throw new BusinessException(409,"订单明细数量缺失，请核对后重新预览");
+        int plannedQty = p.containsKey("plannedQty") ? intVal(p.get("plannedQty")) : orderItem.getQuantity().intValue();
+        allocationGuard.requireCapacity(orderItem.getOrderItemId(), BigDecimal.valueOf(plannedQty));
         LocalDateTime now = LocalDateTime.now();
         User planner = findUserByUsername(operator);
         String planNo = nextNo("PP", productionPlanMapper.planList(), ProductionPlan::getPlanNo);
@@ -643,11 +650,7 @@ public class MesWorkflowService {
         plan.setUpdatedAt(now);
         productionPlanMapper.insertPlan(plan);
 
-        CustomerOrderItem orderItem = firstOrderItem(order.getOrderId());
         if (orderItem != null) {
-            int plannedQty = p.containsKey("plannedQty")
-                    ? intVal(p.get("plannedQty"))
-                    : orderItem.getQuantity().intValue();
             ProductionPlanItem planItem = new ProductionPlanItem();
             planItem.setPlanId(plan.getPlanId());
             planItem.setOrderItemId(orderItem.getOrderItemId());
@@ -876,6 +879,17 @@ public class MesWorkflowService {
         if (plan == null || !List.of("DRAFT", "PUBLISHED").contains(plan.getPlanStatus())) {
             throw new BusinessException("仅草稿或已发布状态的计划可修改");
         }
+        ProductionPlanItem editedItem = null;
+        int editedQuantity = 0;
+        if (p.containsKey("plannedQty")) {
+            editedQuantity = intVal(p.get("plannedQty"));
+            if (editedQuantity <= 0) throw new BusinessException(400,"计划数量必须大于0");
+            editedItem = productionPlanItemMapper.planItemList().stream()
+                    .filter(i -> plan.getPlanId().equals(i.getPlanId())).findFirst().orElse(null);
+            if (editedItem == null) throw new BusinessException(409,"计划明细已变化，请刷新");
+            allocationGuard.lockOrderLine(editedItem.getOrderItemId());
+            allocationGuard.requireReplacementCapacity(editedItem.getOrderItemId(), editedItem.getPlanItemId(), BigDecimal.valueOf(editedQuantity));
+        }
         LocalDateTime now = LocalDateTime.now();
         if (p.containsKey("planStart")) {
             plan.setPlannedStartDate(parseDate(str(p, "planStart")));
@@ -892,20 +906,12 @@ public class MesWorkflowService {
         plan.setUpdatedAt(now);
         productionPlanMapper.updatePlan(plan);
 
-        if (p.containsKey("plannedQty")) {
-            int qty = intVal(p.get("plannedQty"));
-            if (qty > 0) {
-                ProductionPlanItem item = productionPlanItemMapper.planItemList().stream()
-                        .filter(i -> plan.getPlanId().equals(i.getPlanId()))
-                        .findFirst().orElse(null);
-                if (item != null) {
-                    item.setPlannedQuantity(BigDecimal.valueOf(qty));
-                    item.setPlannedStartDate(plan.getPlannedStartDate());
-                    item.setPlannedEndDate(plan.getPlannedEndDate());
-                    item.setUpdatedAt(now);
-                    productionPlanItemMapper.updatePlanItem(item);
-                }
-            }
+        if (editedItem != null) {
+            editedItem.setPlannedQuantity(BigDecimal.valueOf(editedQuantity));
+            editedItem.setPlannedStartDate(plan.getPlannedStartDate());
+            editedItem.setPlannedEndDate(plan.getPlannedEndDate());
+            editedItem.setUpdatedAt(now);
+            productionPlanItemMapper.updatePlanItem(editedItem);
         }
 
         MesRuntimeState runtime = mesRuntimeStore.load();
@@ -3917,46 +3923,27 @@ public class MesWorkflowService {
             return 0;
         }
         MesRuntimeState runtime = mesRuntimeStore.load();
-        var inspections=qualityInspectionMapper.inspectionList().stream().filter(i->workOrderId.equals(i.getWorkOrderId())).toList();
-        var receipts=qualityTraceEvidence==null?Map.<String,Integer>of():
-                qualityTraceEvidence.lots(inspections.stream().map(QualityInspection::getInspectionNo).toList());
+        var inspections=qualityInspectionMapper.inspectionList().stream()
+                .filter(i->workOrderId.equals(i.getWorkOrderId()))
+                .filter(i->finishedInspection(i.getInspectionCategory(),i.getInspectionType(),true))
+                .filter(i->!"CLOSED".equals(i.getInspectionStatus()))
+                .filter(i->runtime.getExtras().getOrDefault("inspection:"+i.getInspectionNo(),Map.of()).get("defectId")==null)
+                .toList();
+        if (inspections.isEmpty()) return 0;
+        // Sample decisions and runtime extras cannot establish an already allocated production batch.
+        if (qualityTraceEvidence==null) {
+            throw new BusinessException("缺少批次数量凭据服务，请先核对历史交检记录");
+        }
+        var receipts=qualityTraceEvidence.productionQuotaLots(inspections);
         int total = 0;
         for (QualityInspection inspection : inspections) {
-            if(!finishedInspection(inspection.getInspectionCategory(),inspection.getInspectionType(),true))continue;
-            Map<String, Object> extra = runtime.getExtras()
-                    .getOrDefault("inspection:" + inspection.getInspectionNo(), Map.of());
-            if (extra.get("defectId") != null) {
-                continue;
-            }
-            String status = inspection.getInspectionStatus();
             Integer submitted=receipts.get(inspection.getInspectionNo());
-            if(submitted!=null && !"CLOSED".equals(status)) {
-                total+=submitted;
-                continue;
+            if (submitted==null || !Set.of("PENDING","PASSED","FAILED","RECHECK_REQUIRED")
+                    .contains(Objects.toString(inspection.getInspectionStatus(),""))) {
+                throw new BusinessException("质检单 " + inspection.getInspectionNo() + " 批次凭据或状态异常，请先核对历史交检记录");
             }
-            if ("FAILED".equals(status) || "CLOSED".equals(status)) {
-                continue;
-            }
-            int submitQty;
-            if ("PASSED".equals(status) || "RECHECK_REQUIRED".equals(status)) {
-                // 以数据库实际判定数量为准，避免 Redis 中夸大的 submitQty 占满配额
-                submitQty = intVal(inspection.getQualifiedQuantity()) + intVal(inspection.getUnqualifiedQuantity());
-            } else if ("PENDING".equals(status)) {
-                String dispatchNo = String.valueOf(extra.getOrDefault("dispatchId", ""));
-                if (!dispatchNo.isBlank()) {
-                    DispatchTask linked = findDispatchByNo(dispatchNo);
-                    if (linked != null && !isFinalProductionDispatch(linked)) {
-                        continue;
-                    }
-                }
-                submitQty = intVal(extra.get("submitQty"));
-                if (submitQty <= 0) {
-                    submitQty = intVal(inspection.getSampleQuantity());
-                }
-            } else {
-                continue;
-            }
-            total += submitQty;
+            try { total=Math.addExact(total,submitted); }
+            catch (ArithmeticException overflow) { throw new BusinessException("累计交检数量异常，请先核对历史交检记录"); }
         }
         return total;
     }

@@ -58,6 +58,9 @@ class ProductionLifecycleDatabaseTest {
             when(users.getUserById(4L)).thenReturn(operator);
             when(users.getUserByUsername("huang_operator")).thenReturn(second);when(users.getUserById(5L)).thenReturn(second);
             var scheduling=spy(new MesPlannerSchedulingService());var workflow=new MesWorkflowService();
+            var allocations=new OrderLineAllocationGuard(db);
+            ReflectionTestUtils.setField(scheduling,"allocationGuard",allocations);
+            ReflectionTestUtils.setField(workflow,"allocationGuard",allocations);
             Map<String,Object> bindings=new LinkedHashMap<>();bindings.put("customerOrderMapper",orders);bindings.put("customerOrderItemMapper",items);
             bindings.put("productionPlanMapper",planMapper);bindings.put("productionPlanItemMapper",sql.getMapper(ProductionPlanItemMapper.class));bindings.put("userMapper",users);
             bindings.forEach((name,value)->{ReflectionTestUtils.setField(scheduling,name,value);ReflectionTestUtils.setField(workflow,name,value);});

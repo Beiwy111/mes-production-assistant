@@ -20,6 +20,10 @@ class ProductionPortfolioPlannerTest {
     Map<String,Object> input=new LinkedHashMap<>(Map.of("orderIds","[\"CO1\",\"CO2\"]","planStart","2027-01-01","schedulingMode","DELIVERY"));
     @SafeVarargs static <T> ArrayList<T> array(T... rows){return new ArrayList<>(Arrays.asList(rows));}
     @BeforeEach void setup(){
+        for(long id=1;id<=2;id++) {
+            when(jdbc.queryForList("SELECT order_id FROM customer_order WHERE order_no=?",Long.class,"CO"+id)).thenReturn(List.of(id));
+            when(jdbc.queryForList("SELECT order_no FROM customer_order WHERE order_id=? FOR UPDATE",String.class,id)).thenReturn(List.of("CO"+id));
+        }
         var a=order(1);var b=order(2);when(orders.customerOrderList()).thenReturn(array(a,b));
         when(items.orderItemList()).thenReturn(array(item(1),item(2)));
         var raw=new Bom();raw.setParentMaterialId(10L);raw.setChildMaterialId(20L);raw.setQuantity(BigDecimal.valueOf(2));raw.setStatus(1);

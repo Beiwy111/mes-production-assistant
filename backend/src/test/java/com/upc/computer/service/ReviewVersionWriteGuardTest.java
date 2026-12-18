@@ -13,6 +13,7 @@ class ReviewVersionWriteGuardTest {
     @Test void sameOrderConfirmationLoserReturnsConflictWithoutWriting(){
         var service=spy(new MesPlannerSchedulingService());var orders=mock(CustomerOrderMapper.class);var plans=mock(ProductionPlanMapper.class);
         ReflectionTestUtils.setField(service,"customerOrderMapper",orders);ReflectionTestUtils.setField(service,"productionPlanMapper",plans);
+        ReflectionTestUtils.setField(service,"allocationGuard",mock(OrderLineAllocationGuard.class));
         var order=new com.upc.computer.entity.CustomerOrder();order.setOrderNo("CO1");order.setAuditStatus("PLANNED");
         when(orders.customerOrderList()).thenReturn(new ArrayList<>(List.of(order)));doReturn(Map.of("conflicts",List.of())).when(service).validatePlan(anyMap());
         assertThatThrownBy(()->service.savePlanWithSchedule(Map.of("orderId","CO1"),"planner"))

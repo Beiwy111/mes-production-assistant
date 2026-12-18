@@ -3,6 +3,7 @@ package com.upc.computer.service;
 import com.upc.computer.entity.DispatchTask;
 import com.upc.computer.entity.NonconformingProduct;
 import com.upc.computer.entity.QualityInspection;
+import com.upc.computer.common.BusinessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -49,6 +50,69 @@ public class QualityTraceEvidence {
                     return found;});
     }
     private static final java.util.regex.Pattern INCOMING_NOTE=java.util.regex.Pattern.compile("来料批次 ([1-9][0-9]{0,8}) 件，抽检 [0-9]+ 件");
+
+    /** Allocation needs unambiguous batch proof, independently of the display/read fallback. Zero denotes a repair lot. */
+    Map<String,Integer> productionQuotaLots(Collection<QualityInspection> inspections) {
+        if (inspections.isEmpty()) return Map.of();
+        boolean typed = installed();
+        var result = new HashMap<String,Integer>();
+        var rows = new ArrayList<>(inspections);
+        for (int offset=0; offset<rows.size(); offset+=500) {
+            var batch = rows.subList(offset,Math.min(rows.size(),offset+500));
+            var proof = new HashMap<String,QuotaProof>();
+            batch.forEach(q -> proof.put(q.getInspectionNo(),new QuotaProof(q)));
+            String columns = typed ? "l.inspection_id AS lot_id,l.inspection_no AS lot_no,l.lot_quantity,l.source_type"
+                    : "NULL AS lot_id,NULL AS lot_no,NULL AS lot_quantity,NULL AS source_type";
+            String join = typed ? "LEFT JOIN quality_inspection_lot l ON l.inspection_id=q.inspection_id OR l.inspection_no=q.inspection_no" : "";
+            named.query("""
+                    SELECT q.inspection_no,%s,r.sample_quantity AS opened_quantity
+                    FROM quality_inspection q %s
+                    LEFT JOIN quality_inspection_round r ON r.inspection_id=q.inspection_id
+                      AND r.inspection_no=q.inspection_no AND r.event_type='OPENED' AND q.work_report_id IS NOT NULL
+                    WHERE q.inspection_id IN (:ids) AND q.inspection_no IN (:nos)
+                    """.formatted(columns,join),Map.of("ids",batch.stream().map(QualityInspection::getInspectionId).toList(),
+                    "nos",batch.stream().map(QualityInspection::getInspectionNo).toList()),r -> {
+                while (r.next()) {
+                    var p = proof.get(r.getString("inspection_no"));
+                    if (r.getObject("lot_id") != null) {
+                        if (!Objects.equals(p.inspection.getInspectionId(),r.getLong("lot_id"))
+                                || !Objects.equals(p.inspection.getInspectionNo(),r.getString("lot_no"))) throw p.review();
+                        var source = r.getString("source_type");
+                        if (!Set.of("PRODUCTION","REWORK").contains(Objects.toString(source,""))) throw p.review();
+                        if (p.source != null && !p.source.equals(source)) throw p.review();
+                        p.source=source;
+                        p.accept(r.getBigDecimal("lot_quantity"),false);
+                    }
+                    p.accept(r.getBigDecimal("opened_quantity"),true);
+                }
+                return null;
+            });
+            proof.forEach((no,p) -> {
+                if (p.quantity == null) throw p.review();
+                result.put(no,"REWORK".equals(p.source) ? 0 : p.quantity);
+            });
+        }
+        return result;
+    }
+
+    private static final class QuotaProof {
+        final QualityInspection inspection;
+        Integer quantity;
+        String source;
+        QuotaProof(QualityInspection inspection) { this.inspection=inspection; }
+        void accept(java.math.BigDecimal value, boolean opened) {
+            // Typed lots snapshot OPENED before their separate batch receipt is recorded, at sample zero.
+            if (opened && (value == null || value.signum()==0)) return;
+            int units;
+            try { units=value==null ? 0 : value.intValueExact(); }
+            catch (ArithmeticException invalid) { throw review(); }
+            if (units<=0 || quantity!=null && quantity!=units) throw review();
+            quantity=units;
+        }
+        BusinessException review() {
+            return new BusinessException("质检单 " + inspection.getInspectionNo() + " 缺少有效批次数量凭据或凭据冲突，请先核对历史交检记录");
+        }
+    }
     public void recordRepair(NonconformingProduct n,QualityInspection q,DispatchTask dispatch,boolean sameSheet,String actor,String note) {
         if (q==null || !installed()) return;
         db.update("""

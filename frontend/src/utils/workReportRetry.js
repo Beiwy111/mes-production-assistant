@@ -20,13 +20,30 @@ export function createWorkReportRetry(account = '', storage) {
     prepare(fields) {
       const signature = JSON.stringify([fields.dispatchId, fields.reportQty, fields.startTime, fields.endTime, fields.remark || ''])
       let pending = pendingByDispatch.get(fields.dispatchId)
-      if (!pending || pending.signature !== signature) {
+      if (!pending) {
         const requestId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
         pending = { signature, requestId, fields: { ...fields } }
         pendingByDispatch.set(fields.dispatchId, pending)
         persist()
       }
-      return { ...fields, requestId: pending.requestId }
+      return { ...pending.fields, requestId: pending.requestId }
+    },
+    // Correction is an explicit action: the server still enforces this request identity.
+    correct(fields) {
+      const pending = pendingByDispatch.get(fields.dispatchId)
+      if (!pending) throw new Error('没有待确认的报工')
+      pending.originalFields ||= { ...pending.fields }
+      pending.fields = { ...fields }
+      persist()
+      return { ...pending.fields, requestId: pending.requestId }
+    },
+    restoreOriginal(dispatchId) {
+      const pending = pendingByDispatch.get(dispatchId)
+      if (pending?.originalFields) {
+        pending.fields = { ...pending.originalFields }
+        persist()
+      }
+      return pending ? { ...pending.fields } : null
     },
     hasPendingFor(dispatchId) {
       return pendingByDispatch.has(dispatchId)

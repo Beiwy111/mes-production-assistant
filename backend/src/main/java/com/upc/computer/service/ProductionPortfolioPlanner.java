@@ -126,7 +126,7 @@ public class ProductionPortfolioPlanner {
     public Map<String,Object> saveReviewed(Map<String,Object> payload,String operator){
         var inputs=map(payload.get("portfolioInputs"));
         // Lock affected orders and stock before the final read; SQL is fixed and IDs are parameters.
-        for(String id:orderNumbers(inputs.get("orderIds")).stream().sorted().toList())jdbc.queryForList("SELECT order_id FROM customer_order WHERE order_no = ? FOR UPDATE",id);
+        new OrderLineAllocationGuard(jdbc).lockOrders(orderNumbers(inputs.get("orderIds")));
         jdbc.queryForList("SELECT inventory_id FROM inventory ORDER BY inventory_id FOR UPDATE");
         var fresh=preview(inputs);
         if(!Boolean.TRUE.equals(fresh.get("canSubmit"))||!sameJson(json.valueToTree(fresh),json.valueToTree(payload.get("planning"))))

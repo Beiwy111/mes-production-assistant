@@ -180,7 +180,8 @@ public class DispatchExceptionService {
         var bus=events.getIfAvailable();
         if(bus!=null)bus.notice(adjust?"production.dispatch.reassigned":"production.dispatch.reminded","DS-"+entry.id(),"OPERATOR",target,
                 DispatchExceptionAudit.title(action,no),DispatchExceptionAudit.message(action,facts),"/production/my-dispatch","dispatch",
-                Map.of("dispatchNo",no,"workOrderNo",current.workOrderNo(),"actionId",entry.id()));
+                Map.of("dispatchNo",no,"workOrderNo",current.workOrderNo(),"actionId",entry.id(),
+                        "previousOperator",Objects.toString(current.username(),"")));
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit(){snapshots.invalidateSnapshotCache();}
         });

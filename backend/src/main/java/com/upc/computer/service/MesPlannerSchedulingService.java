@@ -65,6 +65,9 @@ public class MesPlannerSchedulingService {
     @Autowired(required=false)
     private CoreReviewVersions reviewVersions;
 
+    @Autowired
+    private OrderLineAllocationGuard allocationGuard;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public Map<String, Object> previewOrderContext(String orderNo) {
@@ -271,6 +274,7 @@ public class MesPlannerSchedulingService {
     @Transactional
     public Map<String, Object> savePlanWithSchedule(Map<String, Object> payload, String operator) {
         if (reviewVersions != null) {reviewVersions.lockOrders(List.of(str(payload,"orderId")));reviewVersions.requireCurrent(str(payload,"reviewVersion"));}
+        allocationGuard.lockOrders(List.of(str(payload,"orderId")));
         Map<String, Object> validation = validatePlan(payload);
         String saveAction = str(payload, "saveAction", "draft");
         if ("submit".equals(saveAction) && hasBlockingDanger(castList(validation.get("conflicts")))) {
@@ -290,6 +294,8 @@ public class MesPlannerSchedulingService {
         if (plannedQty <= 0) {
             throw new BusinessException("计划数量必须大于0");
         }
+        CustomerOrderItem orderItem = firstOrderItem(order.getOrderId());
+        allocationGuard.requireCapacity(orderItem == null ? null : orderItem.getOrderItemId(), BigDecimal.valueOf(plannedQty));
 
         ProductionPlan plan = new ProductionPlan();
         plan.setPlanNo(planNo);
@@ -309,7 +315,6 @@ public class MesPlannerSchedulingService {
         plan.setUpdatedAt(now);
         productionPlanMapper.insertPlan(plan);
 
-        CustomerOrderItem orderItem = firstOrderItem(order.getOrderId());
         if (orderItem != null) {
             ProductionPlanItem planItem = new ProductionPlanItem();
             planItem.setPlanId(plan.getPlanId());
@@ -360,6 +365,7 @@ public class MesPlannerSchedulingService {
     @Transactional
     public Map<String, Object> saveBatchPlans(Map<String, Object> payload, String operator) {
         if (reviewVersions != null) {reviewVersions.lockOrders(castList(payload.get("orders")).stream().map(o->str(o,"orderId")).toList());reviewVersions.requireCurrent(str(payload,"reviewVersion"));}
+        allocationGuard.lockOrders(castList(payload.get("orders")).stream().map(o->str(o,"orderId")).toList());
         List<Map<String, Object>> orders = castList(payload.get("orders"));
         if (orders.isEmpty()) {
             throw new BusinessException("请至少勾选一个订单");
@@ -438,6 +444,14 @@ public class MesPlannerSchedulingService {
             }
             allocs.add(new OrderAlloc(order, item, orderNo, totalQty));
         }
+
+        // Validate the entire request before writing chunks, including duplicate order entries.
+        Map<Long,BigDecimal> requestedByLine = new TreeMap<>();
+        for (OrderAlloc alloc : allocs) {
+            if (alloc.item == null || alloc.item.getOrderItemId() == null) throw new BusinessException(409,"订单行已变化，请重新预览");
+            requestedByLine.merge(alloc.item.getOrderItemId(),BigDecimal.valueOf(alloc.remaining),BigDecimal::add);
+        }
+        requestedByLine.forEach(allocationGuard::requireCapacity);
 
         allocs.sort(Comparator.comparing(a -> a.order.getRequiredDeliveryDate(), Comparator.nullsLast(Comparator.naturalOrder())));
 
@@ -524,6 +538,7 @@ public class MesPlannerSchedulingService {
         if (totalQty <= 0) {
             throw new BusinessException("订单 " + orderNo + " 计划数量无效");
         }
+        allocationGuard.requireCapacity(item == null ? null : item.getOrderItemId(),BigDecimal.valueOf(totalQty));
 
         List<Map<String, Object>> suggestions = sharedSuggestions;
         if (suggestions == null) {
@@ -583,6 +598,7 @@ public class MesPlannerSchedulingService {
             List<Map<String, Object>> suggestions,
             String remark,
             Map<String, Object> payload) {
+        allocationGuard.requireCapacity(item == null ? null : item.getOrderItemId(),BigDecimal.valueOf(batchQty));
         List<Map<String, Object>> schedules = buildSchedulesFromSuggestions(
                 suggestions, batchQty, bStart, bEnd, mode);
 
