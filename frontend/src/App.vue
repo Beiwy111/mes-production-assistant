@@ -3,6 +3,6 @@
 </template>
 
 <script setup>
-import { useProductionRealtime } from '@/composables/useProductionRealtime'
+import { useProductionRealtime } from '@/modules/realtime/useProductionRealtime'
 useProductionRealtime()
 </script>

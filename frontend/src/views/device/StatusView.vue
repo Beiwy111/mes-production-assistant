@@ -27,7 +27,7 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import ModulePageShell from '@/components/module/ModulePageShell.vue'
 import { fetchEquipmentViews } from '@/api/business'
-import { PRODUCTION_STAGES } from '@/utils/productionProgress'
+import { PRODUCTION_STAGES } from '@/modules/production/utils/productionProgress'
 import { moduleStatusType } from '@/constants/moduleStatus'
 
 const loading = ref(false)

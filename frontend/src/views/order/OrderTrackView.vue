@@ -230,8 +230,8 @@ import { useMesStore } from '@/stores/mes'
 import { sortNewestFirst } from '@/utils/sortNewestFirst'
 import { useUserStore } from '@/stores/user'
 import { ORDER_STATUS } from '@/mock/constants'
-import { fetchOrderPlanningContext } from '@/api/planner'
-import { navigateToSmartScheduling } from '@/composables/usePlannerAgent'
+import { fetchOrderPlanningContext } from '@/modules/planning/planner'
+import { navigateToSmartScheduling } from '@/modules/planning/composables/usePlannerAgent'
 
 const router = useRouter()
 const route = useRoute()

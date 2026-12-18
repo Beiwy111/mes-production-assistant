@@ -69,7 +69,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 ## 业务图目前到哪一步
 
-Java新增独立、默认关闭的维护导出：`POST /ai-internal/knowledge-export/order-chain`。固定SELECT，独立维护key和订单主键白名单，精确FK关联，不凭物料名猜批次。详见[实际导出契约](../contracts/stage4-graph-export.md)。没有改旧Controller/Service或业务表。
+Java新增独立、默认关闭的维护导出：`POST /ai-internal/knowledge-export/order-chain`。固定SELECT，独立维护key和订单主键白名单，精确FK关联，不凭物料名猜批次。详见[实际导出契约](../contracts/README.md#stage4-graph-export)。没有改旧Controller/Service或业务表。
 
 当前只导入这个明确模拟的示例：
 

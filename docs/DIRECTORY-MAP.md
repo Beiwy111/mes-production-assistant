@@ -1,72 +1,29 @@
 # MES 目录导航
 
-2026-11-29 整理；backend、frontend、sql、miniprogram、Mobile-Phone-Defect 的主目录保持原位。
+按功能打开 [后端模块](../backend/src/main/java/com/upc/computer/modules/) 或 [前端模块](../frontend/src/modules/)。[课件对照与源码导航](../backend/docs/feature-guide.md) 可直达关键方法。演示大屏时按 [带数据启动说明](DEPLOY-WITH-DEMO-DATA.md) 使用独立演示库。
 
-## 运行入口
+## 业务和部署
 
-| 内容 | 位置 |
+| 要找的内容 | 入口 |
 | --- | --- |
-| Java 业务后端与新助手接入 | `backend/src/main/java/com/upc/computer/` |
-| 新助手业务确认、执行、审计 | `backend/src/main/java/com/upc/computer/assistant/v2/action/` |
-| 多 Agent 工作流、契约与 Python RAG | `backend/assistant/` |
-| 多 Agent 本机启动 | 根目录 `Start-Assistant.cmd`；部署脚本在 `backend/assistant/deploy/` |
-| Vue 前端与新助手界面 | `frontend/src/`；对话路由 `/assistant` |
-| 人脸识别 / 活体 | `face/compreface/` / `face/face-antispoof/` |
-| 人脸后端配置、迁移与验证 | `backend/deploy/compreface/`；说明在 `backend/docs/face-auth/` |
-| YOLO 推理 | `Mobile-Phone-Defect/start-yolo.bat` |
-| 数据库初始化、迁移、修复 | `sql/`，另有后端类路径迁移 `backend/src/main/resources/db/` |
-| JMeter 压测 | `tools/performance/jmeter/run_tests.py` |
-| 代码生成及输入表结构 | `tools/codegen/generate_code.py` 与同目录 `schema.tsv` |
-| 一次性维护 / 验证工具 | `tools/maintenance/` / `tools/verification/`；运行前先核对目标环境 |
-| 知识上传演示 PDF / 图谱导入 | `docs/examples/pdf/` / `docs/examples/neo4j-upload-demo.cypher` |
+| 五段核心业务 | [后端模块](../backend/src/main/java/com/upc/computer/modules/) · [前端模块](../frontend/src/modules/) · [跨角色业务](../backend/src/main/java/com/upc/computer/service/MesWorkflowService.java) · [业务验收](training/2026-12-07-training-update.md) |
+| 五项修复与测试 | [排产、报工、事件、主从和质检修复](training/2026-12-18-five-fixes-completion.md) |
+| 实训架构与性能 | [总验收](training/acceptance.md) · [运行配置](../backend/deploy/training/README.md) · [验收工具](../tools/training/README.md) |
+| 实时大屏 | [指挥中心](manufacturing-command-center.md) · [前端图表](../frontend/src/modules/dashboard/) |
+| 采购 | [业务流程](../backend/docs/purchase-module-iteration.md) · [单据解析](../backend/docs/purchase-ai-document-iteration.md) |
+| 数据库与演示数据 | [SQL 索引](../sql/README.md) · [脱敏快照](../sql/demo/README.md) |
+| 人脸和缺陷检测 | [人脸服务](../face/README.md) · [接入说明](../backend/docs/face-auth/README.md) · 本地 YOLO 入口 `Mobile-Phone-Defect/start-yolo.bat` |
+| 代码生成、压测和维护 | [工具索引](../tools/README.md) |
 
-## 旧路径对照
+## 多 Agent 助手
 
-| 旧位置 | 新位置 |
-| --- | --- |
-| `compreface/` | `face/compreface/` |
-| `face-antispoof/` | `face/face-antispoof/` |
-| `performance/` | `tools/performance/` |
-| `generate_code.py`、`schema.tsv` | `tools/codegen/` |
-| `patch_dispatch_redis.py` | `tools/maintenance/` |
-| `tfinal.ps1` | `tools/verification/` |
-| Java `ai/action` 包 | Java `assistant/v2/action` 包 |
-| `course-report/`、`tmp/`、其余 `output/` | 下方项目外归档中的 `historical/` |
-| 文档加工与历史界面截图 | 归档中的 `historical/docs/` |
+- 使用项目根目录的 [Start-Assistant.cmd](../Start-Assistant.cmd) 启动。部署以 [助手启动说明](../backend/assistant/deploy/README.md) 为准。
+- [助手资料](agent/) 集中存放接口、工具和图谱说明。演示可直接看 [知识库与 PDF 入库](agent/KNOWLEDGE-GRAPH-DEMO.md)、[Neo4j 展示](agent/neo4j-workbench-demo.md) 和 [NVL 接入](agent/neo4j-nvl-integration.md)。
+- [知识库原始资料](ai-planning-2026-11-07/) 是知识发布程序的输入。演示样例在 [examples](examples/)，助手运行数据位于本机 `backend/assistant/rag/data/`。
+- `frontend/build/workflowCatalog.js` 包含源码。不要按构建产物删除。
 
-## 清理与保留范围
+## 历史归档
 
-旧 Spring AI 的模型配置、工具适配、对话控制器、旧 NLU/ASR 助手和前端语音抽屉已移除。
-新多 Agent 对话、订单助手、生产方案确认与执行、权限校验、审计、知识库及视觉能力保留。
-车间拖动派工继续走业务 API；旧助手的额外文字通知和旧语音协办轮询已取消。
+2026 年 12 月 18 日的本机归档在项目同级目录 `../computer-cleanup-backup/2026-12-18-docs-174614/`。查找文件时在 `archive-index.csv` 搜索旧路径，原文件保存在 `historical/` 下的对应位置。调整前的目录索引和第三方出处等文档保存在 `before/`。归档含历史截图和核验记录，仅留本机。
 
-前端验证输出统一写入 `frontend/node_modules/.cache/mes/`，不再默认在根目录生成 tmp/output。
-各模块单元测试仍随源码保留，JMeter 工具集中到 tools。
-
-`frontend/build/workflowCatalog.js` 是源码，不能按构建产物清理。
-模型权重、`backend/assistant/rag/data` 的活动索引和上传数据库、各服务凭据及 Docker 数据卷均保留。
-`.idea` 和 `.vscode` 为已有编辑器配置，保留。
-
-## 项目外归档
-
-`D:\soft\idea\computer-cleanup-backup\2026-11-29-151108`
-
-- `before/`：修改前源码及配置快照（含本机私有配置，仅供本机恢复，不提交）。
-- `retired/`：从项目移除的旧助手源码与测试。
-- `historical/`：报告、临时构建、截图、源码快照、上传数据库备份等历史材料。
-- 测试日志与修改前工作区补丁也在该归档目录。
-
-没有执行数据库迁移、重建人脸服务、删除 Docker 卷、Git reset 或 Git clean。
-旧路径的绝对地址可能存在于历史报告与归档证据中，不应拿这些历史脚本当当前启动入口。
-
-## 验证记录
-
-后续实训的实际进度在 `docs/training/progress.md`，五段核心业务检查在 `docs/training/baseline.md`，要求对照在 `docs/training/requirements-matrix.md`，隔离验收工具在 `tools/training/`。以下为目录清理阶段历史验证，不替代最新实训记录。
-
-- 后端 clean verify 与打包通过：690 项通过、9 项按配置跳过。
-- 前端单元测试 437 项通过，生产构建通过。
-- 人脸浏览器回归 40 项、活体 Python 测试 25 项、迁移启动回归 4 项通过。
-- 两套多 Agent 独立 Java 运行产物已重建；当前 JAR 和运行 classpath 不含旧 Spring AI。
-- 代码生成器已增加显式 main 入口。检查时曾触发旧生成逻辑，52 个生成目标均已从 before 快照恢复并逐文件核对，记录在归档的 generator-restoration.json。
-- 永久删除受到自动审批拦截，因此旧代码、历史产物和根目录缓存采用项目外归档；没有绕过审批强制删除。
-- 未做真实 Docker 服务启动和付费模型调用验收。
+11 月 29 日的旧代码、历史材料和恢复快照仍在 `../computer-cleanup-backup/2026-11-29-151108/`。

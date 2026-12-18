@@ -1,5 +1,5 @@
 package com.upc.computer.service;
-import com.upc.computer.training.cache.TrainingSnapshotFence;
+import com.upc.computer.modules.cache.TrainingSnapshotFence;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;

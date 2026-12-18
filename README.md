@@ -6,6 +6,10 @@
 
 本轮新增指挥中心实时刷新、五段业务异常联查、历史查询主从切换、图谱自动同步和故障告警。独立副本的验收结果及公网部署准备情况见 [12 月 7 日实训更新](docs/training/2026-12-07-training-update.md)。
 
+库存对账查询和文件共享可独立运行。云部署的 HTTPS 入口、版本切换及预检步骤见 [部署配置](backend/deploy/training/README.md#cloud)。
+
+按功能查看 [后端模块](backend/src/main/java/com/upc/computer/modules/) 和 [前端模块](frontend/src/modules/)。[课件对照与源码导航](backend/docs/feature-guide.md) 汇总演示顺序、方法和测试。最新修复见 [12 月 18 日验收记录](docs/training/2026-12-18-five-fixes-completion.md)。
+
 ## 一、项目简介
 
 “晶程智造”是一套面向电脑显示器制造场景的 MES 制造执行系统，覆盖客户下单、订单审核、生产计划、智能排产、工单派发、生产报工、质量检验、仓储管理、成本分析和售后质量追溯等业务流程。
@@ -63,7 +67,10 @@
 ```text
 computer
 ├─ backend                 Spring Boot 后端；assistant 为多 Agent 工作流、RAG 和部署工具
-├─ frontend                Vue 前端；/assistant 为当前多 Agent 对话
+│  ├─ src/main/java/com/upc/computer/modules   业务模块与基础服务
+│  └─ src/test/java/com/upc/computer/modules   同名模块测试
+├─ frontend                Vue 前端，/assistant 为当前多 Agent 对话
+│  └─ src/modules          页面、组件和接口按业务归类
 ├─ miniprogram             微信小程序
 ├─ Mobile-Phone-Defect      YOLO 缺陷检测服务及模型
 ├─ face

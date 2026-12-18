@@ -2,7 +2,7 @@ package com.upc.computer.assistant.v2;
 
 import com.upc.computer.assistant.v2.vision.VisionEvidenceBindingService;
 import com.upc.computer.common.JwtUtil;
-import com.upc.computer.controller.QualityVisionController;
+import com.upc.computer.modules.quality.QualityVisionController;
 import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.entity.*;
 import com.upc.computer.mapper.*;

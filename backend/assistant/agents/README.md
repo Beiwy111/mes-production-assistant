@@ -19,4 +19,4 @@
 - [本机绑定](bindings.stage5.local.json)：实际应用/工具ID，不含密钥。
 - [bindings.example.json](bindings.example.json)：绑定文件形状示例，没有环境 ID 或密钥。
 
-订单交付固定ORDER→SUPPLY→PRODUCTION依赖；SUP实际选择专家，后端验证依赖。QUALITY/EQUIPMENT/AFTERSALES已接Q1/D1/A1真实只读证据，支持独立领域与六域综合场景；无记录、来源缺失、错误各自区分。运行方式见[第五阶段指南](../deploy/STAGE5-AGENTS-SETUP.md)，计算和场景见[业务证据契约](../contracts/stage6-business-evidence.md)。
+订单交付固定ORDER→SUPPLY→PRODUCTION依赖；SUP实际选择专家，后端验证依赖。QUALITY/EQUIPMENT/AFTERSALES已接Q1/D1/A1真实只读证据，支持独立领域与六域综合场景；无记录、来源缺失、错误各自区分。运行方式见[第五阶段指南](../deploy/STAGE5-AGENTS-SETUP.md)，计算和场景见[业务证据契约](../contracts/README.md#stage6-business-evidence)。

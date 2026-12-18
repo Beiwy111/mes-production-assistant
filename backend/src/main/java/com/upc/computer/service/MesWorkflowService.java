@@ -1,5 +1,11 @@
 package com.upc.computer.service;
 
+import com.upc.computer.modules.dispatch.DispatchExceptionAudit;
+import com.upc.computer.modules.planning.OrderLineAllocationGuard;
+import com.upc.computer.modules.production.OperatorProductionTime;
+import com.upc.computer.modules.warehouse.WarehouseBarcodeService;
+import com.upc.computer.modules.warehouse.WarehouseReconciliation;
+
 import cn.hutool.crypto.digest.BCrypt;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.dto.MesActionRequest;
@@ -121,9 +127,9 @@ public class MesWorkflowService {
     @Autowired
     private SystemNotificationService systemNotificationService;
     @Autowired(required=false)
-    private com.upc.computer.training.events.TrainingEvents trainingEvents;
+    private com.upc.computer.modules.messaging.TrainingEvents trainingEvents;
     @Autowired(required=false)
-    private com.upc.computer.training.events.TrainingNotificationClient trainingNotifications;
+    private com.upc.computer.modules.messaging.TrainingNotificationClient trainingNotifications;
 
     @Autowired(required=false)
     private PlatformTransactionManager transactionManager;
@@ -156,7 +162,7 @@ public class MesWorkflowService {
         String roleKey = req.getRoleKey() != null ? req.getRoleKey() : "system";
 
         boolean referencePreview=Set.of("previewPlanAgent","previewSmartPlans","previewOrderPlanning","comparePlanSchemes","validateProductionPlan","loadManualPlanWizard","listPlanSchedules","listPlanHistory","previewSmartDispatch").contains(req.getAction());
-        try(var referenceScope=com.upc.computer.training.cache.ReferenceReadContext.open(referencePreview)){
+        try(var referenceScope=com.upc.computer.modules.cache.ReferenceReadContext.open(referencePreview)){
         Object result = switch (req.getAction()) {
             case "createOrder" -> createOrder(payload, operator, roleKey);
             case "auditOrder" -> auditOrder(payload, operator, roleKey);
@@ -2437,7 +2443,7 @@ public class MesWorkflowService {
         return authorizedUnits(qi.getInspectionStatus(),qi.getInspectionResult(),inspectionSubmitQty(qi.getInspectionNo()),
                 intVal(qi.getSampleQuantity()),intVal(qi.getQualifiedQuantity()),intVal(qi.getUnqualifiedQuantity()));
     }
-    static int authorizedUnits(String status,String result,int lot,int sample,int good,int bad) {
+    public static int authorizedUnits(String status,String result,int lot,int sample,int good,int bad) {
         if(!qualityReleased(status,result) || sample<=0 || lot<sample || good<0 || bad<0 || (long)good+bad!=sample) return 0;
         return resolveInboundReleaseQty(lot,good,bad,sample);
     }
@@ -3281,7 +3287,7 @@ public class MesWorkflowService {
     private boolean isFinishedProductInspection(QualityInspection qi, WorkOrder wo) {
         return finishedInspection(qi.getInspectionCategory(),qi.getInspectionType(),wo!=null);
     }
-    static boolean finishedInspection(String category,String type,boolean hasOrder) {
+    public static boolean finishedInspection(String category,String type,boolean hasOrder) {
         if("RAW_MATERIAL".equals(category) || "SEMI_FINISHED".equals(category))return false;
         if("FINISHED_PRODUCT".equals(category) || "FINAL".equalsIgnoreCase(type) || "FINAL_INSPECTION".equalsIgnoreCase(type))return true;
         return hasOrder && (category==null || category.isBlank()) && !"INCOMING".equalsIgnoreCase(type) && !"PROCESS".equalsIgnoreCase(type);
@@ -4539,7 +4545,7 @@ public class MesWorkflowService {
      * 领料/出库扣减：按现有库存校验，并重算可用库存，避免 available 单独扣成负数触发 chk_inventory_quantity。
      * 规则：onHand -= qty；reserved = min(reserved, newOnHand)；available = newOnHand - reserved。
      */
-    static void applyInventoryIssue(Inventory inv, BigDecimal qty) {
+    public static void applyInventoryIssue(Inventory inv, BigDecimal qty) {
         if (inv == null) {
             throw new BusinessException("库存不足");
         }

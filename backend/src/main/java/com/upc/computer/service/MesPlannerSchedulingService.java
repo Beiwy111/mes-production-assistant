@@ -1,5 +1,7 @@
 package com.upc.computer.service;
 
+import com.upc.computer.modules.planning.OrderLineAllocationGuard;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.entity.*;
@@ -23,13 +25,13 @@ import java.util.stream.Collectors;
 @Service
 public class MesPlannerSchedulingService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.upc.computer.training.events.TrainingEvents trainingEvents;
+    private com.upc.computer.modules.messaging.TrainingEvents trainingEvents;
     @Autowired(required=false)
-    private com.upc.computer.training.integration.TrainingIntegrationClient integrationQueries;
+    private com.upc.computer.modules.integration.TrainingIntegrationClient integrationQueries;
 
     private static final DateTimeFormatter DT_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    static final double SHIFT_HOURS = 16.0;
+    public static final double SHIFT_HOURS = 16.0;
 
     @Autowired
     private MesPlannerAgentService plannerAgentService;
@@ -1274,7 +1276,7 @@ public class MesPlannerSchedulingService {
         return c;
     }
 
-    String nextPlanNo() {
+    public String nextPlanNo() {
         String prefix = "PP" + LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
         int max = productionPlanMapper.planList().stream()
                 .map(ProductionPlan::getPlanNo)
@@ -1290,7 +1292,7 @@ public class MesPlannerSchedulingService {
         return prefix + String.format("%03d", max + 1);
     }
 
-    static String nextVersion(String current) {
+    public static String nextVersion(String current) {
         if (current == null || !current.startsWith("V")) {
             return "V2";
         }

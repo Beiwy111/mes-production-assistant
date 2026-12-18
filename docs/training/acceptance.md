@@ -2,7 +2,7 @@
 
 本轮按照已批准方案连续执行任务 2～13，保留任务 0/1 的既有验收。五段核心业务仍是计划、主管派工、操作员生产、质检和人工仓储入库。`backend`、`frontend`、`sql` 的目录归属不变，旧 Spring AI 助手不恢复。
 
-本页是验收和演示入口；详细执行过程见 [执行记录](2026-11-30-platform-execution.md)，配置与重建见 [部署说明](../../backend/deploy/training/README.md)。实际结果以项目外证据为准，不把安装依赖或启动容器算作业务完成。
+本页记录 11 月 30 日的验收结果。后续进展见 [12 月 7 日更新](2026-12-07-training-update.md) 和 [五项修复](2026-12-18-five-fixes-completion.md)。早期执行记录见 [本机归档索引](../DIRECTORY-MAP.md#历史归档)，配置与重建见 [部署说明](../../backend/deploy/training/README.md)。实际结果以项目外证据为准，不把安装依赖或启动容器算作业务完成。
 
 ## 最终结果
 
@@ -63,7 +63,7 @@ flowchart LR
 
 | 任务 | 交付与验证 | 主要证据 |
 |---|---|---|
-| 0、1 核心基线与可靠性 | 既有方案版本、资源互斥、幂等、历史来源、持久待办和旧入口边界保留；本轮再跑分布式链路和原生角色页面 | [既有收尾](2026-11-29-core-gates-completion.md)、`checks/task12-role-pages/roles.json` |
+| 0、1 核心基线与可靠性 | 既有方案版本、资源互斥、幂等、历史来源、持久待办和旧入口边界保留；本轮再跑分布式链路和原生角色页面 | [本机归档](../DIRECTORY-MAP.md#历史归档) 中的 `2026-11-29-core-gates-completion.md`、`checks/task12-role-pages/roles.json` |
 | 2 日志与 Tomcat | Log4j2 替换冲突绑定；真实请求与异常、异步 traceId、脱敏及滚动上限验证 | `checks/task2-*`、源 `RequestTraceFilter` / `log4j2-spring.xml` |
 | 3 RabbitMQ 与通知服务 | 六交接事件、事务 outbox、消费提交后 ACK、有限重试/死信/重放；实际断线、重启与重复消息 5 场景；角色和账号隔离 | `checks/task3-live-chain.json`、`task3-scopes.json`、`task12-broker-faults.json` |
 | 4 Memcached | BOM、工艺、工序、静态库位目录命中；版本失效、回滚不泄漏、失联回源/恢复 4 场景。库存和占用确认不使用缓存 | `checks/task4-live.json`、`task12-cache-faults.json` |
@@ -125,15 +125,15 @@ JMeter 使用同一 Docker VM、11 类只读接口、1/5/10 并发，每轮 10 �
 |---|---|
 | 内置 Tomcat | 两个 Spring Boot MES 节点的 HTTP 与异步响应，无额外 Tomcat 工程 |
 | Jackson | 既有 REST、事件信封、签名 DTO、指标与图谱快照 JSON |
-| Log4j2 | `backend/src/main/resources/log4j2-spring.xml` 与 `training/observability` |
-| Apache POI | `training/export/QualityExcelExporter`，三表 XLSX；复用 `QualityReportPanel.vue` / `api/qualityReportExport.js` |
+| Log4j2 | `backend/src/main/resources/log4j2-spring.xml` 与 `modules/observability` |
+| Apache POI | `modules/quality/QualityExcelExporter`，三表 XLSX；复用 `QualityReportPanel.vue` / `modules/quality/api/quality.js` |
 | RabbitMQ Java 客户端/Spring AMQP | 事务 outbox、独立通知消费与各节点的实时广播 |
 | JDBC / MyBatis / HikariCP | 原事务与固定参数 SQL、显式只读路由、独立服务权限及池指标 |
 | Vue / Element Plus / ECharts / 原三维车间 | 保留原页面布局；在现有工作台和大屏更新授权数据 |
 | 现有助手运行态与确认服务 | 新增共享文件/持久版本并发支持，普通对话、SQL 实数查询与待确认方案回归 |
 | GraphExportService / BusinessGraphStore / Neo4j NVL | 扩展既有来源导出和不可变代次发布；主管工单页复用官方 NVL 画布，不新建第二套图谱工程 |
 
-核心实现按职责放在 `backend/src/main/java/com/upc/computer/training/`；独立服务在 `backend/services/`；SQL 迁移在 `sql/training/`；镜像/Nginx/主从配置在 `backend/deploy/training/`；验收脚本在 `tools/training/`；JMeter 在 `tools/performance/jmeter/`。
+核心实现按职责放在 `backend/src/main/java/com/upc/computer/modules/`；独立服务在 `backend/services/`；SQL 迁移在 `sql/training/`；镜像/Nginx/主从配置在 `backend/deploy/training/`；验收脚本在 `tools/training/`；JMeter 在 `tools/performance/jmeter/`。
 
 ## 演示与复现
 

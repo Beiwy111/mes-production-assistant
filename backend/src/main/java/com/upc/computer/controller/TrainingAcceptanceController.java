@@ -1,6 +1,6 @@
 package com.upc.computer.controller;
 import com.upc.computer.common.*;
-import com.upc.computer.training.security.TrainingIdentity;
+import com.upc.computer.modules.security.TrainingIdentity;
 import com.upc.computer.service.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.*;
@@ -15,8 +15,8 @@ import java.util.*;
 public class TrainingAcceptanceController {
     private final TrainingIdentity identity;private final MesRuntimeStore runtime;private final TransactionTemplate tx;private final DataSource db;
     private final ChatImageMemory images=new ChatImageMemory();
-    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.upc.computer.training.cluster.ScheduledLeader scheduler;
-    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.upc.computer.training.events.TrainingEvents events;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.upc.computer.modules.cluster.ScheduledLeader scheduler;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private com.upc.computer.modules.messaging.TrainingEvents events;
     @GetMapping("/leader-status") public Result<?> leaderStatus(){admin();return Result.success(Map.of("leader",scheduler!=null&&scheduler.isLeader()));}
     public TrainingAcceptanceController(TrainingIdentity identity,MesRuntimeStore runtime,PlatformTransactionManager tx,DataSource db){this.identity=identity;this.runtime=runtime;this.tx=new TransactionTemplate(tx);this.db=db;}
     private com.upc.computer.dto.LoginResponse admin(){var actor=identity.requireCurrent();if(!"ADMIN".equalsIgnoreCase(actor.getRoleCode()))throw new BusinessException(403,"仅管理员可进行实训验收");return actor;}

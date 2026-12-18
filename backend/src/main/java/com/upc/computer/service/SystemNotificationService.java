@@ -14,9 +14,9 @@ import java.util.Map;
 @Service
 public class SystemNotificationService {
     @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.upc.computer.training.events.TrainingEvents trainingEvents;
+    private com.upc.computer.modules.messaging.TrainingEvents trainingEvents;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.upc.computer.training.events.TrainingNotificationClient trainingNotifications;
+    private com.upc.computer.modules.messaging.TrainingNotificationClient trainingNotifications;
 
     private final SystemNotificationMapper mapper;
 

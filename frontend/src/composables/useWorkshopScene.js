@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
-import { PRODUCTION_STAGES } from '@/utils/productionProgress'
+import { PRODUCTION_STAGES } from '@/modules/production/utils/productionProgress'
 import { operatorsForWorkshop } from '@/utils/operatorWorkshop'
 import {
   populateWorkshopOperators,

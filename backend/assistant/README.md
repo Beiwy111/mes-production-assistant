@@ -18,7 +18,7 @@ RAGFlow 新增 Python 文档解析适配、草稿校验与隔离暂存；由于�
 
 ## 当前可以做什么
 
-最新补齐：七Agent已接真实Q1质量、D1设备、A1售后证据，并支持八种订单范围场景。独立Dify链路已逐项实测；库存与材料的记录事实、分配情景和缺失来源分开。见[业务证据契约](contracts/stage6-business-evidence.md)及[运行指南](deploy/STAGE5-AGENTS-SETUP.md)。
+最新补齐：七Agent已接真实Q1质量、D1设备、A1售后证据，并支持八种订单范围场景。独立Dify链路已逐项实测；库存与材料的记录事实、分配情景和缺失来源分开。见[业务证据契约](contracts/README.md#stage6-business-evidence)及[运行指南](deploy/STAGE5-AGENTS-SETUP.md)。
 
 - 在不配置新外部服务的情况下正常加载 Java 配置，默认 `assistant.v2.enabled=false`。
 - 单独验证新配置的绑定与启用前检查；检查本身不连接任何服务。

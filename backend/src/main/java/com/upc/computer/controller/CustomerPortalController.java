@@ -10,9 +10,9 @@ import com.upc.computer.dto.LoginResponse;
 import com.upc.computer.service.AuthService;
 import com.upc.computer.service.CustomerPortalService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import com.upc.computer.modules.storage.CustomerFiles;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,8 +20,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 
@@ -38,8 +36,8 @@ public class CustomerPortalController {
     @Autowired
     private JwtUtil jwtUtil;
 
-    @Value("${file.upload.root-path:D:/upload/file/}")
-    private String uploadRoot;
+    @Autowired
+    private CustomerFiles customerFiles;
 
     @GetMapping("/dashboard")
     public Result<Map<String, Object>> dashboard(@RequestHeader(value = "Authorization", required = false) String authorization) {
@@ -104,15 +102,8 @@ public class CustomerPortalController {
 
     @GetMapping("/file/{filename}")
     public ResponseEntity<Resource> getFile(@PathVariable String filename) {
-        if (!StringUtils.hasText(filename) || filename.contains("..")) {
-            throw new BusinessException("非法文件");
-        }
         try {
-            Path file = Paths.get(uploadRoot, "customer").resolve(filename).normalize();
-            Resource resource = new UrlResource(file.toUri());
-            if (!resource.exists()) {
-                throw new BusinessException("文件不存在");
-            }
+            Resource resource = new ByteArrayResource(customerFiles.read(filename));
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)

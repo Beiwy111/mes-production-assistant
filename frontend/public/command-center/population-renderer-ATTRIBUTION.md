@@ -6,7 +6,7 @@ demo in [three-screen-lab](https://github.com/agentthink/three-screen-lab), also
 distributed at <https://yinweinidongle.github.io/screen-picture-demo/population.html>.
 
 The orthographic composition, atmosphere, scan shell and terrain shader in
-`src/components/command-center/globeScene.js` adapt that project's MIT-licensed
+`src/modules/dashboard/scene/globeScene.js` adapt that project's MIT-licensed
 renderer. Copyright (c) 2026 yinweinidongle and VIZ / LAB contributors.
 The license is retained in `LICENSE-three-screen-lab.txt`.
 

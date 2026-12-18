@@ -40,3 +40,24 @@ maintenanceSummary 兼容保留 recorded_downtime_minutes，新增 interval_unio
 已完成运行的最小范围可以在独立服务重启后继续引用，接口字段不变。网关校验原用户和原sessionId，runtime重新检查当前权限；本地文件绑定namespace/ref/owner/expiresAt/payload并做HMAC校验。最多7天有效、每个服务512条、64KiB/条，容量淘汰、过期或不可写时可能提前无法恢复，不能保证长期历史持久化。
 
 恢复只提供明确范围与必要提问/计划，所有业务数字重新读取。旧GET运行结果仍按内存运行有效期处理；不恢复旧回答、事件和进行中的工作流，不恢复取消任务。签名密钥复用本地已有内部密钥，换密钥后旧记录无效；目录为backend/assistant/rag/data/conversation-context/{runtime,gateway}，原业务数据库不变。
+
+## 工具登记
+
+实现：backend/src/main/java/com/upc/computer/assistant/v2/runtime/BusinessToolRegistry.java。
+
+|工具|执行器|权限|读写|超时|参数|结果|
+|---|---|---|---|---|---|---|
+|mes.inventory.query|NaturalBusinessReadMapper|ADMIN|READ|SQL 15秒|domain/orderId/keyword/startInclusive/endExclusive|total+全部rows|
+|mes.order.query|同上|ADMIN|READ|15秒|同上|同上|
+|mes.production.query|同上|ADMIN|READ|15秒|同上|同上|
+|mes.quality.query|同上|ADMIN|READ|15秒|同上|同上|
+|mes.equipment.query|同上|ADMIN|READ|15秒|同上|同上|
+|mes.aftersales.query|同上|ADMIN|READ|15秒|同上|同上|
+
+|mes.maintenance.query|NaturalBusinessReadMapper→equipment_maintenance_record|ADMIN|READ|15秒|同上，但orderId必须null|维修、停机时长原始记录|
+|mes.alarms.query|NaturalBusinessReadMapper→andon_alarm|ADMIN|READ|15秒|同上，但orderId必须null|报警原始记录|
+|mes.stock_movement.query|NaturalBusinessReadMapper→inventory_transaction|ADMIN|READ|15秒|同上，但orderId必须null|库存变动流水，不等于当前库存|
+
+catalog包含描述、JSON参数schema、requiredPermissions、readOrWrite、timeoutSeconds、executionHandler、resultSchema。execute执行真实固定Mapper，拒绝未知域及非法范围。身份检查由其外层ReadOnlyNaturalAccess每次执行，不接受LLM传入权限声明。参数名称不是SQL标识符。
+
+现有E0-E5/Q1/D1/A1订单证据工具仍通过AiDeliveryQueryService，不重复开发计算逻辑；尚未全部搬入此登记。订单写入仍在原OrderDraftService/OrderBusinessWriter事务、版本及幂等流程；本轮未增删任何写权限。公共知识检索走KnowledgeEvidenceClient固定本地URL，密钥仅在服务端。

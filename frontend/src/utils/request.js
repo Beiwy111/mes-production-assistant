@@ -2,7 +2,7 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import { notifySessionExpired } from './sessionExpiry.js'
-import { needsPrimaryRead, markPrimaryReads } from './productionEvents.js'
+import { needsPrimaryRead, markPrimaryReads } from '../modules/realtime/productionEvents.js'
 
 const isAuthAction = (config) => /\/auth\/(login|register|logout|face\/(?:challenge|login))(?:\?|$)/.test(config?.url || '')
 

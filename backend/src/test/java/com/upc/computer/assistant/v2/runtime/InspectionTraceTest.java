@@ -187,8 +187,24 @@ class InspectionTraceTest {
             assertEquals(2,((List<?>)packet.get("sameBatchInspections")).size());assertEquals(2,((List<?>)packet.get("defects")).size());
             assertEquals(List.of(),packet.get("equipmentRows"));assertEquals(List.of(),packet.get("reportRows"));assertEquals(List.of(),packet.get("batchRecords"));
             var optical=mapper.traceInspection("QI202607013");
-            assertEquals(List.of(),mapper.traceAlarms(((Number)optical.get("inspection_id")).longValue()),
-                "Alarms first reported after July 11 cannot explain this inspection");
+            // A later inspection can keep its original July number. Verify the exact alarm IDs
+            // against the stored timestamp, including alarms linked only through a dispatch.
+            var expectedAlarms = new ArrayList<Long>();
+            try (var probe = connection.prepareStatement("""
+                    SELECT a.alarm_id FROM andon_alarm a
+                    LEFT JOIN dispatch_task d ON d.dispatch_id=a.dispatch_id
+                    WHERE COALESCE(a.work_order_id,d.work_order_id)=? AND a.reported_at<=?
+                    ORDER BY a.reported_at DESC,a.alarm_id
+                    """)) {
+                probe.setLong(1, ((Number) optical.get("work_order_id")).longValue());
+                probe.setTimestamp(2, java.sql.Timestamp.valueOf(optical.get("inspected_at").toString()));
+                try (var rows = probe.executeQuery()) {
+                    while (rows.next()) expectedAlarms.add(rows.getLong(1));
+                }
+            }
+            var alarmIds = mapper.traceAlarms(((Number) optical.get("inspection_id")).longValue())
+                    .stream().map(row -> ((Number) row.get("alarm_id")).longValue()).toList();
+            assertEquals(expectedAlarms, alarmIds, "Only work-order alarms known at inspection time qualify");
             var opticalHistory=mapper.traceSimilarDefects(((Number)optical.get("inspection_id")).longValue());
             assertTrue(opticalHistory.stream().anyMatch(r->"NC202607107".equals(r.get("nonconforming_no"))));
             assertTrue(opticalHistory.stream().noneMatch(r->Objects.equals(optical.get("batch_no"),r.get("batch_no"))));

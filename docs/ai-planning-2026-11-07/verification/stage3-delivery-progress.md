@@ -1,6 +1,6 @@
 # 第三阶段 Java 交付只读进展
 
-2026-11-08。本次增加独立默认关闭的 E0–E5 只读切片，保留用户既有 dirty 文件，无提交/推送、无 MES/数据库启动和业务写入。实际接口与未覆盖能力见 `backend/assistant/contracts/stage3-delivery.md`；不宣称规划07的完整质量/库存分配链已经完成。
+2026-11-08。本次增加独立默认关闭的 E0–E5 只读切片，保留用户既有 dirty 文件，无提交/推送、无 MES/数据库启动和业务写入。实际接口与未覆盖能力见 `backend/assistant/contracts/README.md#stage3-delivery`；不宣称规划07的完整质量/库存分配链已经完成。
 
 新增 Java：
 

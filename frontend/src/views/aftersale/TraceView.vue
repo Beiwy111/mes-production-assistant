@@ -2,5 +2,5 @@
   <QualityTraceView />
 </template>
 <script setup>
-import QualityTraceView from '@/views/quality/TraceView.vue'
+import QualityTraceView from '@/modules/quality/views/TraceView.vue'
 </script>

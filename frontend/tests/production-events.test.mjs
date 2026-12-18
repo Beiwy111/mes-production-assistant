@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startProductionEvents } from '../src/utils/productionEvents.js'
+import { startProductionEvents } from '../src/modules/realtime/productionEvents.js'
 test('authentication stays out of URLs, duplicate messages refresh once and logout cancels reconnect', () => {
   const sockets = [], jobs = new Map(); let next = 0; const changes = []
   class Socket { constructor(url) { this.url=url; this.sent=[]; sockets.push(this) } send(value) { this.sent.push(JSON.parse(value)) } close() { this.onclose?.() } }

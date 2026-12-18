@@ -1,5 +1,11 @@
 package com.upc.computer.controller;
 
+import com.upc.computer.modules.production.ProductionController;
+import com.upc.computer.modules.production.ProductionProcessController;
+import com.upc.computer.modules.quality.QualityController;
+import com.upc.computer.modules.warehouse.WarehouseBarcodeController;
+import com.upc.computer.modules.warehouse.WarehouseBarcodeService;
+
 import com.upc.computer.common.*;
 import com.upc.computer.dto.*;
 import com.upc.computer.service.*;

@@ -6,7 +6,7 @@
 
 当前验收状态（2026-11-09更新）：**订单主键101的真实只读交付链已跑通**，总协调完成三个核心专家调用及E5复核；第二次扩展运行完成全部六专家调用，QUALITY实际调用共享RAG/GraphRAG，返回graph_assisted与MATCHES。最终均为INSUFFICIENT_EVIDENCE，不是确认订单能按期交付。MES入口仍未切换。
 
-继续补齐后：Q1/D1/A1已接真实业务查询，并增加八种订单范围场景。当前版本的字段、计算口径和限制见[真实业务证据契约](../contracts/stage6-business-evidence.md)。下表和启动方法已同步更新。
+继续补齐后：Q1/D1/A1已接真实业务查询，并增加八种订单范围场景。当前版本的字段、计算口径和限制见[真实业务证据契约](../contracts/README.md#stage6-business-evidence)。下表和启动方法已同步更新。
 
 ## 实际应用
 
@@ -93,7 +93,7 @@ New-AgentPreviewRun打印短期run_ref。打开上表SUP工作流，在运行输
 - 实际本机应用/工具ID见`agents/bindings.stage5.local.json`；不含密钥。catalog仍不作为用户授权来源，MES enabled继续false。
 - 新环境需要安装相同插件和模型供应商，先导入共享知识工具，再导入六专家并发布成工具，最后重新绑定SUP的六个工具ID；更新绑定文件后重新生成DSL。不能直接复用旧环境的工具UUID。
 - `Manage-Stage5Dify.py`是本机部署管理脚本，仅操作绑定清单中名称准确匹配“（第五阶段）”的应用，调用已安装Dify的管理服务完成秘密变量、草稿、发布、工具登记和测试。它不修改Dify账户密码/登录会话、不管理其他应用、不接MES数据库。密钥通过stdin传入容器，DSL导出保留空值。
-- 实际Java运行接口见[stage5-runtime契约](../contracts/stage5-runtime.md)。公开GraphRAG沿用[第四阶段契约](../contracts/stage4-graph-knowledge.md)。
+- 实际Java运行接口见[stage5-runtime契约](../contracts/README.md#stage5-runtime)。公开GraphRAG沿用[第四阶段契约](../contracts/README.md#stage4-graph-knowledge)。
 
 ## 当前边界
 

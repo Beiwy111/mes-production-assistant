@@ -43,4 +43,4 @@
 
 售后业务路径来自实时SQL外键核验；公开研究关系来自Neo4j GraphRAG，来源分开。未将业务数据灌入公开论文知识库。MES正式前端/真实登录用户入口仍保留原状，本次不把本机维护凭据用于普通用户授权。
 
-完整字段与计算公式见[业务证据契约](../../../backend/assistant/contracts/stage6-business-evidence.md)，文件落点与审阅修复见[执行计划](../planning/19-business-agent-completion.md)。
+完整字段与计算公式见[业务证据契约](../../../backend/assistant/contracts/README.md#stage6-business-evidence)，文件落点与审阅修复见[执行计划](../planning/19-business-agent-completion.md)。

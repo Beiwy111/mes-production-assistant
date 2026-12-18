@@ -3,7 +3,7 @@ import { createInitialMesData, now } from '@/mock/mesData'
 import { MES_LIVE_MODE } from '@/config/mes'
 import { fetchMesSnapshot, postMesAction } from '@/api/mes'
 import { sortNewestFirst } from '@/utils/sortNewestFirst'
-import { finishedGoodsQty, isProductionStep } from '@/utils/productionProgress'
+import { finishedGoodsQty, isProductionStep } from '@/modules/production/utils/productionProgress'
 import { OPERATOR_BINDINGS } from '@/utils/operatorWorkshop'
 
 export const MES_STORAGE_KEY = 'mes-store-data'

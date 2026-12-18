@@ -67,6 +67,6 @@ docker compose --project-name mes-knowledge-local --env-file backend/assistant/d
 
 开始 → JSON请求 → HTTP检索 → 证据校验 → DeepSeek回答 → 页码校验 → 结束。输入question；history可空，本版不使用历史。输出answer、evidence。页码校验能拒绝不在检索结果中的页码，不能证明每句话由原文支持，仍需人工核查。
 
-可问“Mura缺陷可以如何检测？”，再问“实际可发货库存是多少？”。后者应说明未接业务数据。Java工具字段/未知口径见[交付契约](../contracts/stage3-delivery.md)，未接到公共文献Workflow。
+可问“Mura缺陷可以如何检测？”，再问“实际可发货库存是多少？”。后者应说明未接业务数据。Java工具字段/未知口径见[交付契约](../contracts/README.md#stage3-delivery)，未接到公共文献Workflow。
 
 后续：项目知识卡审核 → 第四阶段Neo4j/GraphRAG → 完成业务授权、质量/库存分配证据 → 第五阶段总协调+六业务Agent → MES入口验收。论文实验阈值不能自动变成工厂放行标准。

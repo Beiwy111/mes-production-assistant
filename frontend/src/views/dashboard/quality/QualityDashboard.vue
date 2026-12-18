@@ -259,7 +259,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import BoardChart from '@/components/board/BoardChart.vue'
-import { fetchInspectionViews, fetchNonconformingViews, fetchQualityKpi } from '@/api/quality'
+import { fetchInspectionViews, fetchNonconformingViews, fetchQualityKpi } from '@/modules/quality/api/quality'
 import {
   QC_COLORS,
   STATUS_CN,
@@ -290,7 +290,7 @@ import {
   buildDonutOption,
   buildSampleRateComboOption,
   buildDailyPassPoints
-} from '@/composables/useQualityDashboard'
+} from '@/modules/quality/composables/useQualityDashboard'
 
 const router = useRouter()
 const go = (path) => router.push(path)

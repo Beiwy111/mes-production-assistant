@@ -19,7 +19,7 @@ public class MesDispatchRecommendService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private CoreReviewVersions reviewVersions;
 
 
-    static boolean isUnavailableForProduction(Equipment equipment) {
+    public static boolean isUnavailableForProduction(Equipment equipment) {
         return equipment == null || Set.of("FAULT", "MAINTENANCE", "MAINTAINING", "SCRAPPED")
                 .contains(Objects.toString(equipment.getStatus(), ""));
     }

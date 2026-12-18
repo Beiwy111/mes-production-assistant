@@ -20,7 +20,7 @@ import com.upc.computer.mapper.WorkProgressMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.upc.computer.service.OrderLineAllocationGuard;
+import com.upc.computer.modules.planning.OrderLineAllocationGuard;
 import java.util.ArrayList;
 
 @Service

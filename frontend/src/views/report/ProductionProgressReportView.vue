@@ -161,7 +161,7 @@ import { useMesStore } from '@/stores/mes'
 import { DISPATCH_REPORTABLE } from '@/mock/constants'
 import { useOperatorIdentity } from '@/composables/useOperatorIdentity'
 import { exportExcelSheets } from '@/utils/excelExport'
-import { finishedGoodsQty, isProductionStep, workshopForStep } from '@/utils/productionProgress'
+import { finishedGoodsQty, isProductionStep, workshopForStep } from '@/modules/production/utils/productionProgress'
 
 const mes = useMesStore()
 const { operatorUsername, operatorDisplayName } = useOperatorIdentity()

@@ -2,11 +2,11 @@
 
 ## Neo4j Visualization Library 2.1.0
 
-The MES Neo4j view uses `@neo4j-nvl/base` and `@neo4j-nvl/interaction-handlers` 2.1.0 from Neo4j, Inc. Both packages use the License Agreement for Neo4j Visualization Library, not MIT or Apache. The original notice ships in `public/licenses/Neo4j-NVL-LICENSE.txt`. Usage requires the applicable Neo4j Aura or commercial database agreement described there. Deployment entitlement is currently unconfirmed; see `../docs/neo4j-nvl-integration.md`.
+The MES Neo4j view uses `@neo4j-nvl/base` and `@neo4j-nvl/interaction-handlers` 2.1.0 from Neo4j, Inc. Both packages use the License Agreement for Neo4j Visualization Library, not MIT or Apache. The original notice ships in `public/licenses/Neo4j-NVL-LICENSE.txt`. Usage requires the applicable Neo4j Aura or commercial database agreement described there. Deployment entitlement is currently unconfirmed; see [NVL integration notes](../docs/agent/neo4j-nvl-integration.md).
 
 ## T3 Code
 
-The production collaboration workbench adapts visual layout and design ideas from https://github.com/pingdotgg/t3code. It uses an independent Vue implementation, not the React application or Node.js backend. Source references are documented in docs/superpowers/plans/2026-11-14-t3-workbench-rebuild.md.
+The production collaboration workbench adapts visual layout and design ideas from https://github.com/pingdotgg/t3code. It uses an independent Vue implementation, not the React application or Node.js backend. The upstream files reviewed on 2026-11-14 included `apps/web/src/index.css`, `AppSidebarLayout.tsx`, `Sidebar.tsx`, `chat/ChatCanvas.tsx`, `chat/ThreadDetailsPanel.tsx`, `chat/ComposerSurface.tsx`, `ComposerControlsBar.tsx`, `chat/TimelineWorkEntryRow.tsx`, `TimelineUserMessageRow.tsx`, and `RightPanelTabs.tsx`.
 
 MIT License
 

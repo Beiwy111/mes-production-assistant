@@ -258,7 +258,7 @@ import {
   fetchOrderList, fetchWorkOrderList, fetchInventoryFullList,
   fetchEquipmentList, fetchPurchaseOrderList
 } from '@/api/business'
-import { fetchQualityKpi, fetchInspectionViews } from '@/api/quality'
+import { fetchQualityKpi, fetchInspectionViews } from '@/modules/quality/api/quality'
 
 const router = useRouter()
 

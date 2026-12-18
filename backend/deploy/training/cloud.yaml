@@ -1,0 +1,118 @@
+# Overlay for a separate cloud project. Build/tag images before running preflight.
+x-core: &core "mes-training-core:${MES_RELEASE:?Set an immutable release tag}"
+x-services: &services
+  INVENTORY_URL: http://inventory-query:8096
+  INVENTORY_TOKEN: ${INVENTORY_TOKEN:?Generate an independent inventory token}
+  MES_FILES_URL: http://file-service:8097
+  MES_FILES_TOKEN: ${MES_FILES_TOKEN:?Generate an independent file token}
+  MES_PUBLIC_ORIGIN: https://${MES_DOMAIN:?Set the public hostname}
+  TRAINING_ACCEPTANCE_ENABLED: "false"
+x-worker: &worker
+  profiles: [apps]
+  image: *core
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  mysql-primary:
+    ports: !reset []
+  mysql-replica:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  memcached:
+    ports: !reset []
+  neo4j:
+    ports: !reset []
+  integration-service:
+    image: mes-training-integration:${MES_RELEASE}
+    ports: !reset []
+  notification-service:
+    image: mes-training-notification:${MES_RELEASE}
+    ports: !reset []
+  assistant-gateway:
+    image: *core
+    ports: !reset []
+  assistant-runtime:
+    image: *core
+    ports: !reset []
+
+  inventory-query:
+    <<: *worker
+    mem_limit: 384m
+    entrypoint: ["java", "-Dloader.main=com.upc.computer.modules.warehouse.InventoryQueryMain", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    environment:
+      SERVICE_BIND: 0.0.0.0
+      INVENTORY_JDBC_URL: "jdbc:mysql://mysql-primary:3306/mes_training?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&connectTimeout=1500&socketTimeout=4500"
+      INVENTORY_DB_USER: mes_training_read
+      INVENTORY_DB_PASSWORD: ${MYSQL_READ_PASSWORD:?Provide read-only credentials}
+      INVENTORY_TOKEN: ${INVENTORY_TOKEN}
+    depends_on:
+      mysql-primary: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8096/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  file-service:
+    <<: *worker
+    mem_limit: 768m
+    entrypoint: ["java", "-Dloader.main=com.upc.computer.controller.FileServiceMain", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
+    environment:
+      SERVICE_BIND: 0.0.0.0
+      MES_FILES_TOKEN: ${MES_FILES_TOKEN}
+      MES_SHARED_IMAGE_DIR: /var/lib/mes/shared
+      MES_UPLOAD_DIR: /var/lib/mes/uploads
+    volumes: ["shared-images:/var/lib/mes/shared", "uploads:/var/lib/mes/uploads"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8097/health"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+
+  mes-a:
+    image: *core
+    ports: !reset []
+    environment: *services
+    volumes: !override ["mes-a-logs:/var/log/mes"]
+    depends_on:
+      file-service: {condition: service_healthy}
+      inventory-query: {condition: service_started}
+  mes-b:
+    image: *core
+    ports: !reset []
+    environment: *services
+    volumes: !override ["mes-b-logs:/var/log/mes"]
+    depends_on:
+      file-service: {condition: service_healthy}
+      inventory-query: {condition: service_started}
+  nginx:
+    networks: !override [default]
+    ports: !reset []
+  edge:
+    profiles: [apps]
+    image: nginx@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    restart: unless-stopped
+    ports: ["443:443"]
+    environment:
+      MES_DOMAIN: ${MES_DOMAIN}
+      NGINX_ENVSUBST_FILTER: ^MES_DOMAIN$
+    volumes:
+      - ./nginx/edge.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TRAINING_CONFIG_DIR}/tls:/etc/nginx/tls:ro
+    depends_on:
+      nginx: {condition: service_started}
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  lb-clients-a: !reset {}
+  lb-clients-b: !reset {}

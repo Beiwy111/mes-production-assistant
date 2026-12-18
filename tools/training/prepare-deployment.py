@@ -14,13 +14,13 @@ def main():
     data['spring']['datasource']={'url':'${MYSQL_PRIMARY_URL}','username':'${MYSQL_APP_USER}','password':'${MYSQL_APP_PASSWORD}'}
     data['spring']['data']['redis'].update(host='${REDIS_HOST}',port='${REDIS_PORT:6379}',database=0)
     data['auth']['jwt-secret']='${MES_JWT_SECRET}'
-    data['file']={'upload':{'path':'/var/lib/mes/uploads/'}}
+    data['file']={'upload':{'root-path':'/var/lib/mes/uploads/'}}
     data['server']={'port':8088,'tomcat':{'threads':{'max':64,'min-spare':4}},'error':{'include-message':'never'}}
     data['mybatis']['configuration']['log-impl']='org.apache.ibatis.logging.nologging.NoLoggingImpl'
     data['deepseek']['api-key']='${DEEPSEEK_API_KEY:}';data['deepseek-finance']['enabled']=False;data['qwen']['enabled']=False;data['ai']['api-key']='${AI_API_KEY:}'
     data['yolo'].update(enabled=False,mock=False,**{'base-url':'http://yolo-optional:8000','project-dir':'/var/lib/mes/yolo'})
     data['mes']={'demo':{'enabled':False},'face':{'enabled':False},'instance-id':'${MES_INSTANCE_ID}','runtime':{'persistence-enabled':True},'training':{'enabled':True,'service-secret':'${MES_SERVICE_SECRET}',
-        'cluster':{'enabled':True},'acceptance':{'enabled':'${TRAINING_ACCEPTANCE_ENABLED:false}'},'events':{'enabled':True},'exports':{'enabled':True},'metrics':{'enabled':True},'realtime':{'enabled':True,'allowed-origin':'http://127.0.0.1:28090'},
+        'cluster':{'enabled':True},'acceptance':{'enabled':'${TRAINING_ACCEPTANCE_ENABLED:false}'},'events':{'enabled':True},'exports':{'enabled':True},'metrics':{'enabled':True},'realtime':{'enabled':True,'allowed-origin':'${MES_PUBLIC_ORIGIN:http://127.0.0.1:28090}'},
         'notifications':{'enabled':True,'url':'http://notification-service:8092'},'rabbit':{'host':'rabbitmq','port':5672,'username':'${RABBITMQ_USER}','password':'${RABBITMQ_PASSWORD}'},
         'cache':{'enabled':True,'host':'memcached','port':11211},'integration':{'enabled':True,'rmi-host':'integration-service','registry-port':2199,'soap-url':'http://integration-service:28095/soap'},
         'datasource':{'enabled':True,'replica-url':'jdbc:mysql://mysql-replica:3306/mes_training?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&connectTimeout=800&socketTimeout=1200','replica-user':'mes_training_read','replica-password':'${MYSQL_READ_PASSWORD}'}}}

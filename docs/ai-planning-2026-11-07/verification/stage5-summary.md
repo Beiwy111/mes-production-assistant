@@ -1,6 +1,6 @@
 # 第五阶段执行与验收记录
 
-后续补齐已经实施；本文保留首次验收记录。当前质量/设备/售后真实来源及独立场景以[业务证据扩展契约](../../../backend/assistant/contracts/stage6-business-evidence.md)和[后续执行计划](../planning/19-business-agent-completion.md)为准。
+后续补齐已经实施；本文保留首次验收记录。当前质量/设备/售后真实来源及独立场景以[业务证据扩展契约](../../../backend/assistant/contracts/README.md#stage6-business-evidence)和[后续执行计划](../planning/19-business-agent-completion.md)为准。
 
 初次部署：2026-11-08；真实订单联调完成：2026-11-09（Asia/Shanghai）。
 

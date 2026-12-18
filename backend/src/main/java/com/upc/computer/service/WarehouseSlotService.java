@@ -173,7 +173,7 @@ public class WarehouseSlotService {
         return formatSlotLabel(locationCode, this::safeSlotDetail);
     }
 
-    String formatLedgerSlotLabel(String locationCode) {
+    public String formatLedgerSlotLabel(String locationCode) {
         try {
             return formatSlotLabel(locationCode, code -> warehouseLocationMapper.getLedgerSlotLabel(code));
         } catch (DataAccessException error) {
@@ -285,7 +285,7 @@ public class WarehouseSlotService {
                 handlerId, order.getPurchaseOrderId(), null, now, null);
     }
 
-    void recordTransaction(Inventory inv, String transactionType, BigDecimal qty,
+    public void recordTransaction(Inventory inv, String transactionType, BigDecimal qty,
                                    String remark, Long handlerId, Long purchaseOrderId, Long workOrderId,
                                    LocalDateTime now, String receiptNo) {
         InventoryTransaction tx = new InventoryTransaction();

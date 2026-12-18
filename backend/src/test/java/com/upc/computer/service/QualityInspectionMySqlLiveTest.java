@@ -1,5 +1,7 @@
 package com.upc.computer.service;
 
+import com.upc.computer.modules.quality.QualitySampleEvidenceService;
+
 import com.upc.computer.assistant.v2.runtime.InspectionTraceMapper;
 import com.upc.computer.common.JwtUtil;
 import com.upc.computer.dto.DefectSampleRequest;

@@ -124,3 +124,51 @@ schema-v1 导出/发布/读取的节点和关系各限 5,000，超过范围明�
 - 历史和索引日志保留 7 天，已恢复告警及其时间线保留 30 天，活动告警保留到恢复。较长时段的趋势图按时间桶显示峰值或最差状态。管理员接口为 `/training/operations/history`、`/alerts`、`/alerts/{id}` 和 `/logs`（后面三项同样以 `/training/operations` 开头）。日志支持按节点、`traceId` 或 `eventId` 精确筛选，按事件查询也会返回同一请求的 MES 日志。索引记录请求路径、耗时、业务码、读库号及图谱投递结果，丢弃请求正文、查询串和认证头。
 
 处置时先查看告警首次发生时间、最近一次变化及相关日志。复制落后时核对 `SHOW REPLICA STATUS` 中的两个线程和实际 GTID；从库不可达时核对副本进程与端口。图谱不可读时核对本实训 Neo4j，待处理消息持续增长时核对 `graph-sync` 消费者、重试日志及源订单指纹。恢复后从时间线查看自动解除记录。要停用监控，可停止本项目的 `operations-monitor` 并用原选项启动 MES，保留历史卷。
+
+<a id="cloud"></a>
+## 云部署准备与回退
+
+[cloud.yaml](cloud.yaml) 叠加在基础 Compose 上。两个 MES 节点只挂日志卷，客户附件和会话图片通过内网 HTTP 交给 file-service。未加载此配置时，原应用沿用本地存储和本地查询，既有服务无需切换。云配置只发布 443，内部还需使用可信私网，跨主机时应通过加密隧道或带 TLS 的内部网关连接。
+
+| 进程 | 边界 | 异常处理 |
+| --- | --- | --- |
+| inventory-query，8096 | 使用主库只读账号，处理对账选项、列表和明细。盘点写入仍由 MES 校验版本并提交 | 服务不可达时回到本地查询，15 秒后再探测 |
+| file-service，8097 | 独占 uploads 和 shared-images 两个卷。客户附件以随机文件名保存，临时图片按账号及会话校验，过期后不可读 | 停机时拒绝上传，避免在两个节点产生不同副本。恢复时重新挂载原卷 |
+| edge，443 | TLS 终止后转交 Nginx 负载均衡，保留 WebSocket 和流式响应 | 错误域名返回 421，实训验收路径返回 404 |
+
+这两个新增进程与 MES 共用核心镜像，通过不同的 Java 入口启动。可以单独重启，升级时仍要关注共享的数据结构。当前文件服务是单写节点，需要备份和恢复演练。
+
+### 制作版本
+
+1. 在构建机使用独立构建目录，执行 `./tools/training/Build-TrainingStack.ps1 -Stage $trainingStage -Release <版本号>`。版本号建议使用 Git 提交短哈希，保留上一版本。向目标主机交付相同标签的 mes-training-core、mes-training-notification、mes-training-integration 三个镜像和匹配的 frontend 目录。禁止打包工作区、私有配置、初始化 SQL 或运行日志。
+2. 云主机准备独立目录，例如 `/srv/mes/release`。放入 frontend、从 nginx/round-robin.conf 复制的 nginx-active.conf、tls/fullchain.pem、tls/privkey.pem、data/init 目录和 cloud.env。限制私钥与环境文件权限为 600。证书须包含精确域名，使用完整证书链。公网 DNS、可信证书链和续期需在目标环境验证。
+3. 使用本目录 .env.example 对照变量名称。cloud.env 使用无引号的单行赋值，每个变量只出现一次。指定 TRAINING_PROJECT=mes-cloud-prod、TRAINING_CONFIG_DIR=/srv/mes/release、TRAINING_DATA_DIR=/srv/mes/release/data、MES_RELEASE、MES_DOMAIN、RABBITMQ_USER 和 TRAINING_ACCEPTANCE_ENABLED=false。MYSQL_PRIMARY_ROOT_PASSWORD、MYSQL_REPLICA_ROOT_PASSWORD、MYSQL_APP_PASSWORD、MYSQL_READ_PASSWORD、NOTIFICATION_DB_PASSWORD、MES_SERVICE_SECRET、MES_JWT_SECRET、RABBITMQ_PASSWORD、INVENTORY_TOKEN、MES_FILES_TOKEN 各用独立的 32 字节随机数，编码为 64 位十六进制。新环境可逐个用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。已有环境必须匹配已配置的凭证。
+4. 先在隔离库恢复获准的数据副本，核对 mes_training、mes_notifications、只读及写入账号、sql/training 增量表、仓储对账视图和主从复制。新卷的初始化材料只放在私有 data/init，已有卷不得重新导入。核查老版本附件真实路径，尤其是此前未使用 root-path 的容器，先备份再把 customer 目录复制到 uploads 卷，验证文件数和校验和后切换。助手使用独立的 assistant-runtime.env 和 assistant-gateway.env，部署前核对模型、Dify、业务库绑定和访问地址。不要套用本机助手的凭证。
+
+### 预检与启用
+
+目标主机需要支持 !override 和 !reset 的 Docker Compose、Python 3.10+、cryptography 42+ 以及已加载的固定版本 Nginx 镜像。以下命令在仓库根目录运行。预检只验证发布配置、证书与私钥匹配、镜像存在和 Nginx 语法，不连接业务库、不执行迁移。未准备助手配置时先去掉 assistant profile，仅验证业务页面。
+
+```bash
+stage=/srv/mes/release
+python tools/training/cloud-preflight.py --stage "$stage" --require-images || exit 1
+dc() {
+  docker compose --env-file "$stage/cloud.env" -f backend/deploy/training/compose.yaml \
+    -f backend/deploy/training/cloud.yaml --profile apps --profile assistant "$@"
+}
+# 在已完成数据库恢复、主从检查和助手配置后执行
+dc up -d --pull never --wait --wait-timeout 300
+dc ps
+```
+
+仅允许外部访问 HTTPS。验证首页、/api/training/health、两节点登录和对账、跨节点上传读取、实时大屏及助手只读问答。切换前暂停写入，对数据库做一致性备份，保留两个文件卷、助手卷、配置与旧版前端的加密快照。先在隔离项目还原核对工单、库存、历史附件和会话，再安排切换。
+
+回退时保留项目名、卷和凭证。若数据结构兼容，恢复旧版 MES_RELEASE 和匹配的 frontend，重新预检后运行同一启动命令。若结构不兼容，保留新数据，在其他项目恢复快照并核对期间新增记录，经确认再切换入口。停机使用 `dc stop`，不要删除卷。此流程仍需在目标云平台演练。
+
+### 2026-12-18 本地验收范围
+
+- 用独立 MySQL 副本和两个 MES 进程复测。正常批 12 件、返修批 10 件均已入库并拒绝重复确认。大屏 18 个检查点与副本一致，收到 48 条业务事件。
+- 对账选项、列表和明细与只读服务直查结果一致。停止该进程后仍可查询，28 条对账记录与停机前一致。内部未认证请求被拒绝，服务没有盘点写入路由。
+- 客户附件在节点 A 上传，节点 B 读取字节一致。会话图片能跨节点追问，切换会话后无法读取。文件进程停止时上传返回业务码 503，重启后旧文件可读。
+- 使用单独的 Compose 项目、临时域名和证书，HTTPS 只映射到本机回环地址。验证前端、登录、两个上游节点、对账、文件读写、WebSocket 升级、错误域名和验收接口拦截。
+- 多 Agent 使用原有独立助手环境验证普通问答、库存查询和待确认提醒，未点击执行。云部署演练未接管原助手、未在公网放行，也未模拟多台物理服务器或云端容灾。

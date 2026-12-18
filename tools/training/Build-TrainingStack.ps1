@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Stage)
+param([Parameter(Mandatory=$true)][string]$Stage, [string]$Release='20261130')
 $ErrorActionPreference='Stop'
 $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $trainingRoot=[IO.Path]::GetFullPath($Stage)
@@ -34,7 +34,7 @@ try{
         Push-Location frontend
         try{npx vite build --outDir "$trainingRoot/frontend" *> "$trainingRoot/checks/build-frontend.log";if($LASTEXITCODE -ne 0){throw 'Frontend build failed'}}finally{Pop-Location}
     }finally{foreach($name in $previous.Keys){[Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')}}
-    python tools/training/build-deployment.py --stage $trainingRoot
+    python tools/training/build-deployment.py --stage $trainingRoot --release $Release
     if($LASTEXITCODE -ne 0){throw 'Image build or private-resource check failed'}
     'Training images and frontend built; original target/helper builds preserved. Start separately with Start-TrainingStack.ps1.'
 }finally{Pop-Location}

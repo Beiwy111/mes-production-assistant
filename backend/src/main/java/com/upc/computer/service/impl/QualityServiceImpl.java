@@ -37,7 +37,7 @@ public class QualityServiceImpl implements QualityService {
     @Autowired private MesWorkflowService mesWorkflowService;
     @Autowired private InspectionRoundHistory history;
     @Autowired private QualityTraceEvidence traceEvidence;
-    @Autowired(required=false) private com.upc.computer.training.events.TrainingEvents trainingEvents;
+    @Autowired(required=false) private com.upc.computer.modules.messaging.TrainingEvents trainingEvents;
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 

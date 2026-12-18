@@ -1,11 +1,25 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildConnections, selectedOrders, summarizeStages, workshopSelectionDetails } from '../src/components/command-center/commandCenterModel.mjs'
+import { buildConnections, sceneKey, selectedOrders, summarizeStages, workshopSelectionDetails } from '../src/modules/dashboard/scene/commandCenterModel.mjs'
 
 const cities = [
   { code: '440300', name: '深圳市', longitude: 114, latitude: 22, orderCount: 5, recentOrders: [{ orderNo: 'SZ1' }] },
   { code: '110000', name: '北京市', longitude: 116, latitude: 40, orderCount: 2, recentOrders: [{ orderNo: 'BJ1' }] },
 ]
+test('a fresh order list or new production counts do not invalidate the globe', () => {
+  const data = { mode: 'globe', cities, workshops: [{ completedQty: 1 }], origin: cities[1] }
+  const snapshot = structuredClone(data)
+  snapshot.workshops[0].completedQty++
+  snapshot.cities[0].recentOrders.push({ orderNo: 'SZ2' })
+  assert.equal(sceneKey(snapshot), sceneKey(data))
+  assert.notEqual(sceneKey({ ...data, mode: 'factory' }), sceneKey({ ...snapshot, mode: 'factory' }))
+  for (const update of [{ selectedCode: '440300' }, { origin: cities[0] }, { mode: 'factory' }]) {
+    assert.notEqual(sceneKey({ ...data, ...update }), sceneKey(data))
+  }
+  snapshot.cities[0].orderCount++
+  assert.notEqual(sceneKey(snapshot), sceneKey(data))
+})
+
 test('coverage arcs originate at a real observation city and never connect to themselves', () => {
   const arcs = buildConnections(cities, '110000', null)
   assert.equal(arcs.length, 1)

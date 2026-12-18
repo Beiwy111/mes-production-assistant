@@ -42,15 +42,15 @@
 
 主要后端修复：
 
-- `backend/src/main/java/com/upc/computer/service/OrderLineAllocationGuard.java`
+- `backend/src/main/java/com/upc/computer/modules/planning/OrderLineAllocationGuard.java`
 - `MesPlannerSchedulingService`、`PlanRescheduleService`、`ProductionPortfolioPlanner`、`CoreReviewVersions`
 - `MesWorkflowService`、`QualityTraceEvidence`、`impl/ProductionServiceImpl`
-- `DispatchExceptionService`、`training/realtime/RealtimeHub`
+- `DispatchExceptionService`、`modules/realtime/RealtimeHub`
 
 主要前端修复：
 
-- `frontend/src/components/production/OperatorProcessWorkbench.vue`
-- `frontend/src/utils/workReportRetry.js`
+- `frontend/src/modules/production/components/OperatorProcessWorkbench.vue`
+- `frontend/src/modules/production/utils/workReportRetry.js`
 
 新增回归：订单行分配、旧工作流改量、助手计划明细、统一锁顺序、旧批量额度、事件权限、从库探针契约和实际报工组件。
 

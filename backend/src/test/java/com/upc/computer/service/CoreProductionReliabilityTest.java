@@ -1,5 +1,7 @@
 package com.upc.computer.service;
 
+import com.upc.computer.modules.warehouse.WarehouseBarcodeService;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.upc.computer.common.BusinessException;
 import com.upc.computer.dto.MesActionRequest;

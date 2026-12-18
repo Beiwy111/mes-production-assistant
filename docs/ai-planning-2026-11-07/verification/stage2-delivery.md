@@ -10,7 +10,7 @@
 4. 增加现有登录身份解析、有限单实例运行登记、状态/取消接口。相同请求幂等、不同用户隔离；Java 不规划专家或调用业务写工具。
 5. 原 AssistantController 只新增新链路开关分支；关闭仍使用旧逻辑，开启失败不回落。语音、通知、execute 路由保持原实现。
 6. 前端保留原协议，提取可测试解析器，增加 requestId、运行事件与停止等待；主聊天页将回复绑定发送时的会话，账号变化时避免写入其他账号界面。
-7. 提供 backend/assistant/deploy/STAGE2-DIFY-SETUP.md 配置清单、agents/workflows/stage2-minimal-workflow.md 节点与提示词、contracts/stage2-access.md 接口契约。
+7. 提供 backend/assistant/deploy/STAGE2-DIFY-SETUP.md 配置清单、agents/workflows/stage2-minimal-workflow.md 节点与提示词、contracts/README.md#stage2-access 接口契约。
 
 完整新增/修改路径见 stage2-file-checks.json：16 个预期修改、16 个新增，无非预期改动。
 

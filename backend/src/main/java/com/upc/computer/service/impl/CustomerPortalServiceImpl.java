@@ -25,11 +25,9 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import com.upc.computer.modules.storage.CustomerFiles;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -38,7 +36,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -67,8 +64,8 @@ public class CustomerPortalServiceImpl implements CustomerPortalService {
     @Autowired
     private AuthService authService;
 
-    @Value("${file.upload.root-path:D:/upload/file/}")
-    private String uploadRoot;
+    @org.springframework.beans.factory.annotation.Autowired
+    private CustomerFiles customerFiles;
 
     @Value("${file.upload.allow-types:jpg,png,jpeg,gif,pdf}")
     private String allowTypes;
@@ -392,11 +389,8 @@ public class CustomerPortalServiceImpl implements CustomerPortalService {
             throw new BusinessException("不支持的文件类型");
         }
         try {
-            Path dir = Paths.get(uploadRoot, "customer");
-            Files.createDirectories(dir);
-            String filename = UUID.randomUUID().toString().replace("-", "") + "." + ext;
-            Path target = dir.resolve(filename);
-            file.transferTo(target.toFile());
+            if (file.getSize() > CustomerFiles.MAX_BYTES) throw new BusinessException(413, "附件超过 10 MB");
+            String filename = customerFiles.save(new CustomerFiles.Upload(ext, file.getBytes()));
             return "/api/customer/portal/file/" + filename;
         } catch (IOException e) {
             throw new BusinessException("文件保存失败");

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { BusinessFlightCurve, flightCycle, flightProgress, flightTailSample, FLIGHT_STYLE } from '../src/components/command-center/flightMotion.mjs'
+import { BusinessFlightCurve, flightCycle, flightProgress, flightTailSample, FLIGHT_STYLE } from '../src/modules/dashboard/scene/flightMotion.mjs'
 
 const from = { longitude: 114.085947, latitude: 22.547 }
 const to = { longitude: 116.405285, latitude: 39.904989 }

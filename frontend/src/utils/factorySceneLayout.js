@@ -1,4 +1,4 @@
-import { PRODUCTION_STAGES, PRODUCTION_WORKSHOPS } from '@/utils/productionProgress'
+import { PRODUCTION_STAGES, PRODUCTION_WORKSHOPS } from '@/modules/production/utils/productionProgress'
 
 /** 与后端 ProductionWorkshopCatalog 一致的生产设备编码（共 20 台） */
 export const PRODUCTION_EQUIPMENT_CODES = [

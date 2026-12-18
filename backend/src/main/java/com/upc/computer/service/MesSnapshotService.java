@@ -1,5 +1,8 @@
 package com.upc.computer.service;
 
+import com.upc.computer.modules.dispatch.DispatchExceptionAudit;
+import com.upc.computer.modules.production.OperatorProductionTime;
+
 import com.upc.computer.entity.*;
 import com.upc.computer.mapper.*;
 import com.upc.computer.service.MesRuntimeStore.MesRuntimeState;
@@ -93,7 +96,7 @@ public class MesSnapshotService {
     /** 快照短缓存：避免路由切换/多页面并发重复查全库 */
     private record CachedSnapshot(Map<String,Object> data,long version,long createdAt) {}
     private volatile CachedSnapshot snapshotCache;
-    @Autowired(required=false) private com.upc.computer.training.cache.TrainingSnapshotFence trainingFence;
+    @Autowired(required=false) private com.upc.computer.modules.cache.TrainingSnapshotFence trainingFence;
     private static final long SNAPSHOT_CACHE_MS = 30_000;
 
     public void invalidateSnapshotCache() {

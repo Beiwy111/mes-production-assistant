@@ -31,7 +31,7 @@ import com.upc.computer.service.ProductionProcessService;
 import com.upc.computer.service.PurchaseService;
 import com.upc.computer.service.QualityService;
 import com.upc.computer.service.SystemService;
-import com.upc.computer.service.WarehouseBarcodeService;
+import com.upc.computer.modules.warehouse.WarehouseBarcodeService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

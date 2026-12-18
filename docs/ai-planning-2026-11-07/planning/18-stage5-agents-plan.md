@@ -1,7 +1,7 @@
 # 第五阶段七Agent订单交付 Implementation Plan
 
 **Goal:** 在独立Dify应用部署1总协调+6业务专家，接入当前公开RAG/GraphRAG，先验证订单交付的ORDER→SUPPLY→PRODUCTION及证据复核，不切原MES入口。
-**Spec:** 08-seven-agent-dify-orchestration.md、13-backend-assistant-v2-design.md；实际E0–E5接口以backend/assistant/contracts/stage3-delivery.md为准。用户已批准第五阶段执行。
+**Spec:** 08-seven-agent-dify-orchestration.md、13-backend-assistant-v2-design.md；实际E0–E5接口以backend/assistant/contracts/README.md#stage3-delivery为准。用户已批准第五阶段执行。
 **Architecture:** 七个Workflow应用各含真实Agent节点；子Workflow发布为工具，SUP只调用六专家。共享知识Workflow工具不算额外业务Agent。独立Java只读runtime复用既有Mapper/计算；只执行业务查询、任务范围/依赖/结果登记及确定性复核，不推理/选择专家。
 
 ## 约束与裁定
