@@ -8,6 +8,7 @@
     @filter-change="onFilterChange"
   >
     <template #header-actions>
+      <el-button v-if="replicationEnabled" size="small" @click="$router.push('/system/replication')">读写分离</el-button>
       <el-button v-if="operationsEnabled" size="small" @click="$router.push('/system/operations')">运行监控</el-button>
       <el-button
         class="global-ai-button"
@@ -42,6 +43,7 @@ const { loading, data, load, days, onFilterChange } = useRoleWorkbenchDashboard(
 const aiVisible = ref(false)
 const aiLoading = ref(false)
 const operationsEnabled = import.meta.env.VITE_TRAINING_OPERATIONS === 'true'
+const replicationEnabled = operationsEnabled || import.meta.env.VITE_TRAINING_REPLICATION === 'true'
 </script>
 
 <style scoped>

@@ -10,6 +10,12 @@
 
 按功能查看 [后端模块](backend/src/main/java/com/upc/computer/modules/) 和 [前端模块](frontend/src/modules/)。[课件对照与源码导航](backend/docs/feature-guide.md) 汇总演示顺序、方法和测试。最新修复见 [12 月 18 日验收记录](docs/training/2026-12-18-five-fixes-completion.md)。
 
+### 读写分离演示
+
+[双人答辩讲稿与终端命令](backend/docs/mes-defense.txt) · [主从查询实测截图](backend/docs/replication-demo.png) · [部署说明](backend/deploy/training/README.md#replication-demo)
+
+实训环境用管理员账号进入「系统管理工作台 → 读写分离」。页面对照生产、质检、库存三类历史查询的实际数据库编号。项目根目录执行 `python tools/training/show-training.py` 可以查看本机实训环境的节点、缓存、消息队列和读库结果。
+
 ## 一、项目简介
 
 “晶程智造”是一套面向电脑显示器制造场景的 MES 制造执行系统，覆盖客户下单、订单审核、生产计划、智能排产、工单派发、生产报工、质量检验、仓储管理、成本分析和售后质量追溯等业务流程。

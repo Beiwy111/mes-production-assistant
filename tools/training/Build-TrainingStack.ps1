@@ -30,7 +30,7 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Artifact contract verification regression failed'}
     $previous=@{}
     try{
-        foreach($name in 'VITE_TRAINING_INTEGRATION','VITE_TRAINING_REALTIME','VITE_TRAINING_POI','VITE_TRAINING_GRAPH'){$previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process');[Environment]::SetEnvironmentVariable($name,$(if($name -eq 'VITE_TRAINING_GRAPH' -and !$graphEnabled){'false'}else{'true'}),'Process')}
+        foreach($name in 'VITE_TRAINING_INTEGRATION','VITE_TRAINING_REPLICATION','VITE_TRAINING_REALTIME','VITE_TRAINING_POI','VITE_TRAINING_GRAPH'){$previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process');[Environment]::SetEnvironmentVariable($name,$(if($name -eq 'VITE_TRAINING_GRAPH' -and !$graphEnabled){'false'}else{'true'}),'Process')}
         Push-Location frontend
         try{npx vite build --outDir "$trainingRoot/frontend" *> "$trainingRoot/checks/build-frontend.log";if($LASTEXITCODE -ne 0){throw 'Frontend build failed'}}finally{Pop-Location}
     }finally{foreach($name in $previous.Keys){[Environment]::SetEnvironmentVariable($name,$previous[$name],'Process')}}

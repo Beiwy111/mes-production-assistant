@@ -172,3 +172,25 @@ dc ps
 - 客户附件在节点 A 上传，节点 B 读取字节一致。会话图片能跨节点追问，切换会话后无法读取。文件进程停止时上传返回业务码 503，重启后旧文件可读。
 - 使用单独的 Compose 项目、临时域名和证书，HTTPS 只映射到本机回环地址。验证前端、登录、两个上游节点、对账、文件读写、WebSocket 升级、错误域名和验收接口拦截。
 - 多 Agent 使用原有独立助手环境验证普通问答、库存查询和待确认提醒，未点击执行。云部署演练未接管原助手、未在公网放行，也未模拟多台物理服务器或云端容灾。
+
+<a id="replication-demo"></a>
+## 读写分离演示
+
+实训环境需要 `mes.training.datasource.enabled=true`、`mes.training.metrics.enabled=true` 和已配置的 MySQL 主从复制。Build-TrainingStack.ps1 已启用前端读写分离入口。管理员从工作台点击“读写分离”，或登录后访问 `/system/replication`。此页单独使用实时指标与历史查询，无需启动监控历史服务。
+
+已有本机实训服务运行在 28090 时，可在独立 PowerShell 窗口运行以下命令预览新页面。保留原有后端和助手，只将预览页面的请求转给实训 Nginx。先在 frontend 安装项目依赖，下面的命令从项目根目录开始。
+
+```powershell
+Set-Location frontend
+$env:MES_SKIP_LOCAL_SERVICES='1'
+$env:VITE_TRAINING_REPLICATION='true'
+$env:VITE_API_PROXY_TARGET='http://127.0.0.1:28090/api'
+$env:VITE_ASSISTANT_PROXY_TARGET='http://127.0.0.1:28090/api'
+npm.cmd run dev -- --host 127.0.0.1 --port 28190 --strictPort
+```
+
+打开 [本机预览](http://127.0.0.1:28190/system/replication)。已部署新前端的实训环境可直接使用 [实训入口](http://127.0.0.1:28090/system/replication)。同一历史接口分别自动选库、指定主库读取，生产、质检和库存共六次 GET。页面只展示请求编号前缀、实例、路由、实际库号和本次返回条数。普通查询落在主库时检查最近的写操作与 GTID 状态。指定主库查询不会执行写入。
+
+另开终端，从仓库根目录运行 `python tools/training/show-training.py`。脚本使用 requests，通过 28090 登录实训管理员并进行查询。默认读取本机忽略文件 tools/performance/jmeter/accounts.local.csv 中的 admin 行。没有该文件可在终端交互输入密码。登录会创建常规会话，请勿投屏口令或复制私有配置。需要核对 MySQL 实际线程时，安装 PyMySQL 并传入 `--stage` 指向自己的实训私有目录。详细命令见 [讲稿第七节](../../docs/mes-defense.txt)。队友未配置实训环境时可先查看下面的实测截图。
+
+![本地实训数据库分流实测](../../docs/replication-demo.png)

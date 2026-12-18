@@ -1,0 +1,648 @@
+﻿MES 专业工程实训 4-3  |  双人答辩讲稿与代码索引
+电脑显示器制造系统  ·  2026-12-18  ·  业务基线 210d96a  ·  读写分离演示见第七节
+
+一、上台先看这一页
+======================================================================
+
+建议用一张工单串起五个岗位。先让老师看到业务结果，再挑代码解释。
+下面的“你”和“队友”是主讲建议，实际开发贡献按各自提交和调试记录说明。
+
+你主讲 12 项，负责生产计划、主管派工、操作员报工，以及这些页面背后的服务。
+  01 远程查库存      07 热点缓存        08 缓存更新       02 异步通知
+  22 JSON 传递       04 微服务          05 Docker         11 多个 Tomcat
+  12 Nginx 分流      13 共享状态        14 文件共享       17 压缩与浏览器缓存
+  重点准备回答三个问题。为什么库存要再核对？断网重试会不会多报？换节点会不会掉线？
+
+队友主讲 11 项，负责质检、仓储、追溯、大屏以及性能分析。
+  21 Excel 导出      03 工单追溯        09 主从复制       10 读写分离
+  24 图数据库建图    25 双库协作        15 统计图与地图   16 实时刷新
+  18 日志追踪        19 运行监控        20 性能优化
+  重点准备回答三个问题。抽检数和入库数有什么区别？从库慢了怎么办？怎么证明优化有效？
+
+这 23 项来自项目原来的 26 项对照清单。老师在 PPT 里按主题布置任务，
+我们把同一主题拆成能单独讲解和验证的小项。沿用原编号，正文按演示顺序排列。
+其中 24、25 是选做。06 公网部署、23 个人组件贡献、26 JavaFX 在文末单列。
+“主课件”指《专业工程实训 4-3(1)》，日期对应另外六份课件。
+
+怎么打开代码
+  想找某一项，按 Ctrl+F 搜带方括号的编号，例如【12】。
+  在项目根目录用 VS Code 打开整个工程。按 Ctrl+P，粘贴路径和末尾的行号即可跳转。
+  只用记文件名和搜索词。行号随改动会变化，找不到就按 Ctrl+F 搜括号里的内容。
+  每项第一条是建议现场打开的文件。其他文件留给老师追问，避免来回切窗口。
+
+
+二、十分钟怎么讲
+======================================================================
+
+上台前
+  在实训副本中，挑一张能一路查到检验单和入库流水的工单。两个人记同一组编号。
+  工单号 __________  批次号 __________  检验单号 __________  入库流水号 __________
+  预先打开计划向导、操作员工作台、质检报告、仓储对账、指挥中心和运行监控。
+  确认各自账号有权限，独立服务与相应功能开关已启用。图谱要选已授权、已同步的订单。
+  建议先用已有记录演示。现场需要提交、改派或断网重试时，只在演示副本操作。
+
+0～1 分钟  你开场
+  “我们的 MES 管的是一批显示器从下计划到放进仓库的过程。计划员确定做多少，
+  主管安排谁来做，操作员报实际完成量，质检员决定能否放行，仓管员核对并选库位。
+  我们拿同一张工单，讲三个问题。多人同时用会不会慢？重复点击会不会多记？
+  业务完成后，大屏和其他岗位怎么知道？”
+
+1～3 分钟  你演示计划和派工
+  指着计划向导讲库存参考和物料清单缓存，再打开派工记录。
+  “计划员看库存要当场得到结果，所以用远程查询。派工完成后发通知可以稍后做，
+  所以先保存业务和待发事件，再由消息队列把通知送给操作员。”
+  老师追问技术区别时，跳到 01、07、02 三项。
+
+3～5 分钟  你讲报工、重复提交和交接
+  “举个例子，要做 10 件，第一次报 6 件，网络断了，页面没收到成功提示。
+  重试时带回原来的请求编号，后端核对上一次记录。同一笔报工不能再加 6 件。”
+  把操作员的工单号、批次号和实际送检量指给队友。不要把示例数字套到真实单据上。
+  交接原话可用“生产这边已送检。接下来请看同一批货如何决定放不放行，最后放到哪里。”
+
+5～7 分钟  队友演示质检和仓储
+  “我先按批次找检验单，打开检测项和历史版本。比如整批 100 件，抽检 10 件，
+  抽检数代表检查了多少件。允许入库多少，还要看送检批量、放行和已入库记录。”
+  展示导出 Excel，再查入库流水和库位。讲清楚质检放行与仓管确认是两步。
+  用 21、09、10 解释报告、入库和历史查询。
+
+7～9 分钟  队友演示追溯和大屏
+  从工单打开追溯记录，任选一条订单关系说明来源。再打开大屏及浏览器 F12 网络面板。
+  “业务提交后，页面先收到变化通知，再请求后端最新统计。我可以对照同一笔入库流水，
+  看大屏有没有跟着变。” 现场无新事件时展示已有验收结果，别把手动刷新讲成推送。
+
+9～10 分钟  队友收尾，两人共同回答
+  “性能上，我们发现质检列表会重复查询送检数，改成一批查完。同一轮单节点、
+  10 并发测试里，95% 请求的耗时上限从约 447 毫秒降到 40 毫秒。测试环境有边界。”
+  你补充“我们还验证了双节点访问和 HTTPS，公网主机上线与异地恢复还要在目标云上验收。”
+
+五段业务的代码入口，老师让你直接找业务方法时用
+    计划排程核对预览版本  （搜 confirm(）
+      backend/src/main/java/com/upc/computer/modules/planning/PlanRescheduleService.java:114
+    主管创建派工  （搜 private Map<String, Object> createDispatch(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:1321
+    操作员恢复原报工请求  （搜 restoreOriginal）
+      frontend/src/modules/production/utils/workReportRetry.js:40
+    后端核对报工  （搜 private Map<String, Object> submitReport(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:1715
+    从生产进入送检  （搜 private String submitToInspection(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:1865
+    质检通过后的处理  （搜 void afterInspectionPassed(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:256
+    仓管确认入库  （搜 private Map<String, Object> confirmInbound(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:2487
+    库存账目与实盘核对  （搜 count(Count）
+      backend/src/main/java/com/upc/computer/modules/warehouse/WarehouseReconciliation.java:193
+
+
+三、你主讲的 12 项
+======================================================================
+
+【01】Java RMI 远程查库存  |  主课件第 4 页
+
+  现场讲  计划员选中一款显示器时，要知道某种物料还剩多少。库存查询程序单独运行，
+          但 MES 可以像调用 Java 方法一样去问它，拿到结果再显示。
+  原理    双方约定同一个接口。服务端把对象登记为 InventoryQuery。MES 找到它的
+          代理对象，传入物料编码和带签名的身份信息。代理负责网络传输，远端查库返回。
+  看代码
+    先看代理怎样调用远端  （搜 remote.query）
+      backend/src/main/java/com/upc/computer/modules/integration/TrainingIntegrationClient.java:27
+    双方约定的方法  （搜 query(）
+      backend/services/integration-contracts/src/main/java/com/upc/training/contracts/InventoryQueryRemote.java:4
+    服务端注册对象  （搜 rebind(）
+      backend/services/integration-service/src/main/java/com/upc/training/integration/IntegrationConfiguration.java:24
+    计划向导显示结果  （搜 库存）
+      frontend/src/modules/planning/components/ManualPlanWizard.vue:27
+  老师问  页面说还有 30 件，能保证一会儿还能领到 30 件吗？
+  回答    不能。查询没有预留库存，其他人也能用这批料。真正扣减时要重新核对。
+          远程服务失联时显示参考不可用，不能把查询失败理解成库存为零。
+
+【07】Memcached 缓存常用资料  |  9.24 第 1～9 页，主课件第 5～6 页
+
+  现场讲  同一型号要反复查物料清单和工艺路线。第一次从数据库查好，先留一份在
+          内存里。下次条件相同、资料版本也没变，就能复用这份结果。
+  原理    BOM 就是“做一台产品需要哪些材料”。拦截器只放行指定的参考查询。
+          缓存键区分用户、角色、查询条件和资料版本。没命中时查库，再保存 300 秒。
+  看代码
+    命中、回查与保存  （搜 cache.get(）
+      backend/src/main/java/com/upc/computer/modules/cache/ProductionReferenceCache.java:17
+    哪些查询可以缓存  （搜 READS）
+      backend/src/main/java/com/upc/computer/modules/cache/ReferenceCacheInterceptor.java:16
+    与 Memcached 通信  （搜 byte[] get）
+      backend/src/main/java/com/upc/computer/modules/cache/MemcachedBackend.java:19
+  老师问  怎样证明第二次确实用到了缓存？
+  回答    用同一账号和条件重复查，观察 hits 是否增加、contentLoads 是否少增长。
+          缓存失联会回数据库。当前可用库存、放行判断等不能只看旧缓存。
+
+【08】基础资料改了，怎样避免读到旧缓存  |  9.24 第 1 页第 3 条
+
+  现场讲  假设一台显示器原来用 4 颗螺丝，现在改成 6 颗。不能因为缓存有 5 分钟
+          有效期，就让计划员继续按 4 颗算料。
+  原理    修改资料时在同一事务里更新版本。提交后，查询改用新版本的缓存键。
+          旧键即使还在，也不会命中新版本。首次查新版会重新读库并回填，清理失败可重试。
+  看代码
+    版本更新与失效重试  （搜 mutate(）
+      backend/src/main/java/com/upc/computer/modules/cache/ReferenceRevisionStore.java:21
+    拦截资料修改  （搜 @Around）
+      backend/src/main/java/com/upc/computer/modules/cache/ReferenceWriteAspect.java:9
+    创建版本和缓存键记录表  （搜 mes_reference_revision）
+      sql/training/004_reference_cache.sql:1
+  老师问  直接删一次缓存够不够？
+  回答    删除可能失败，旧查询也可能晚一步才把旧值写回。给键带上版本，能把新旧结果分开。
+
+【02】RabbitMQ 异步消息  |  主课件第 4 页
+
+  现场讲  主管改派后，操作员要收到通知。主管保存时先把“派给谁”和“需要通知谁”
+          一起记下来，通知由后台发送，主管不用一直等。
+  原理    业务记录和待发事件在同一事务里提交。后台把事件发到 RabbitMQ，确认发送
+          成功后更新状态。通知服务消费消息，写入收件箱再确认。失败可重试，多次失败
+          的消息会进入专门存放异常消息的死信队列。
+  看代码
+    改派产生事件  （搜 apply(）
+      backend/src/main/java/com/upc/computer/modules/dispatch/DispatchExceptionService.java:152
+    保存待发事件  （搜 append(）
+      backend/src/main/java/com/upc/computer/modules/messaging/OutboxStore.java:12
+    后台负责发送  （搜 class OutboxRelay）
+      backend/src/main/java/com/upc/computer/modules/messaging/OutboxRelay.java:2
+    消费和确认  （搜 basicAck）
+      backend/services/notification-service/src/main/java/com/upc/training/notification/NotificationConsumer.java:21
+  老师问  保存成功了，消息队列刚好停机，会不会丢通知？
+  回答    待发记录还在，恢复后可以再投递。消息可能重复到达，收件箱按事件编号去重。
+          这个编号解决通知重复，报工重复由另一套业务请求编号处理。
+
+【22】Jackson 生成和解析 JSON  |  10.17 第 1 页，必做组件
+
+  现场讲  两个服务隔着网络，不能把内存里的 Java 对象直接交给对方。发送方把事件写成
+          有固定字段的 JSON 文本，接收方读出事件编号、目标角色等字段。
+  原理    writeValueAsString 把对象转成文本，readTree 把文本解析成可以逐项读取的结构。
+          可以给老师看同一个 eventId 如何从发送方传到通知服务。
+  看代码
+    发送端生成 JSON  （搜 writeValueAsString）
+      backend/src/main/java/com/upc/computer/modules/messaging/OutboxStore.java:16
+    接收端读字段并去重  （搜 readTree）
+      backend/services/notification-service/src/main/java/com/upc/training/notification/InboxRepository.java:18
+  老师问  Jackson 和 RabbitMQ 各管什么？
+  回答    Jackson 负责把对象写成文本、把文本读回来。RabbitMQ 负责把消息送到接收方。
+          本例处理的是事件 JSON，现场可以直接指出生成和解析两处调用。
+
+【04】微服务拆分  |  主课件第 2、4 页
+
+  现场讲  仓管员打开库存对账，查列表和明细可以由专门的库存查询程序处理。
+          真正登记盘点仍交给 MES，避免把一笔写操作拆到不同程序里。
+  原理    MES 先校验用户权限，再通过内部 HTTP 请求查询进程。它使用主库只读账号，
+          只提供选项、列表和明细。出现服务故障时，MES 暂用本地查询，15 秒后可再试。
+  看代码
+    远程调用与本地回退  （搜 >= retryAfter）
+      backend/src/main/java/com/upc/computer/modules/warehouse/InventoryReads.java:35
+    独立查询进程  （搜 case "/list"）
+      backend/src/main/java/com/upc/computer/modules/warehouse/InventoryQueryMain.java:41
+    读写接口如何分开  （搜 reads.list）
+      backend/src/main/java/com/upc/computer/modules/warehouse/WarehouseReconciliationController.java:23
+    两个独立进程的启动配置  （搜 inventory-query:）
+      backend/deploy/training/cloud.yaml:45
+  老师问  这里是把整个系统拆成五个微服务了吗？
+  回答    我们按职责拆出了库存查询、文件、通知和集成等服务。库存查询与文件服务
+          共用核心镜像，各有启动入口和端口。五段业务写事务仍在 MES，数据库也有共享。
+          实测暂停查询进程后，对账仍返回相同的 28 条记录。
+
+【05】Docker 容器部署  |  主课件第 4 页
+
+  现场讲  为了让两台 MES 用相同的 Java 环境，我们把程序和运行环境打成镜像。
+          镜像是启动模板，容器是实际运行的进程。Compose 把服务、网络和存储写在一起。
+  原理    构建脚本检查交付包，分别生成核心、集成、通知镜像。Compose 指定哪个服务
+          先启动、怎么检查健康、数据保存在哪个卷。云配置可以单独指定发布版本。
+  看代码
+    先看有哪些服务  （搜 mes-a:）
+      backend/deploy/training/compose.yaml:126
+    Java 程序装进镜像  （搜 COPY）
+      backend/deploy/training/java.Dockerfile:6
+    构建和私有配置检查  （搜 application-local）
+      tools/training/build-deployment.py:16
+  老师问  换个容器，原来的文件和数据库还在吗？
+  回答    正确挂回原数据卷就能继续使用。存进容器临时目录的内容可能随容器重建丢失。
+          数据卷也需要另外备份。现场用 对应实训项目的容器列表看运行状态即可，不要删除卷。
+
+【11】同一套系统启动多个 Tomcat  |  10.8 第 1 页第 1 条
+
+  现场讲  Tomcat 负责接收浏览器的 HTTP 请求，再交给 Java 代码处理。
+          Spring Boot 已内嵌 Tomcat，启动两个相同的 MES 实例，就有两个接待请求的入口。
+  原理    mes-a 和 mes-b 用相同镜像，容器内都监听 8088。因为各有独立网络空间，
+          端口不会冲突。基础实训配置分别映射为本机 28088、28089，统一入口是 28090。
+  看代码
+    两份相同应用  （搜 mes-b:）
+      backend/deploy/training/compose.yaml:147
+    Web 依赖  （搜 spring-boot-starter-web）
+      backend/pom.xml:142
+    启动入口  （搜 SpringApplication.run）
+      backend/src/main/java/com/upc/computer/ComputerApplication.java:14
+  老师问  两个 Tomcat 就是两个微服务吗？
+  回答    两份 MES 都能处理同类业务，目的是分担请求。库存查询和文件服务各做不同的事，
+          这才体现按职责拆分。两种方式可以同时使用。
+
+【12】Nginx 分配请求与多用户验证  |  10.8 第 1 页第 2～4 条
+
+  现场讲  大家访问同一个地址，Nginx 决定这次把请求交给哪个 MES 节点。
+          轮询按顺序分配，最少连接优先给当前活跃连接少的节点，IP 哈希按来源地址分配。
+  原理    三套配置选一套生效。轮询适合耗时相近的请求，长连接较多时可考虑最少连接。
+          IP 哈希有利于同一来源尽量落到同一节点，但同一出口下的用户可能挤在一起。
+  看代码
+    默认轮询与故障参数  （搜 upstream mes_nodes）
+      backend/deploy/training/nginx/round-robin.conf:11
+    最少连接  （搜 least_conn）
+      backend/deploy/training/nginx/least-connections.conf:13
+    来源地址分配  （搜 ip_hash）
+      backend/deploy/training/nginx/ip-hash.conf:13
+    多客户端验证  （搜 X-MES-Instance）
+      tools/training/nginx-acceptance.py:12
+  老师问  怎么证明两个节点都干活了？
+  回答    打开 F12 的网络面板，选择不同 API 请求，看响应头 X-MES-Instance 的值。
+          轮询时可以看到 mes-a、mes-b。验证 IP 哈希要用不同来源地址，开两个标签页
+          仍可能来自同一地址。本次 HTTPS 对账请求连续发了四次，两个节点各处理两次。
+
+【13】分布式登录、待办与并发保护  |  主课件第 2 页，10.8 第 2 页架构图
+
+  现场讲  第一次登录落到节点一，下一个请求可能落到节点二。两个节点一起查 Redis
+          中的登录会话，用户无需重新登录。待办另存 MySQL，两个节点能看到同一份状态。
+  原理    修改待办时核对版本，旧版本不能无声覆盖新结果。定时任务用数据库锁协调，
+          助手方案确认也有跨节点互斥。报工重试则沿用请求编号，检查是否已经处理。
+  看代码
+    登录会话  （搜 redisUtil.setJson）
+      backend/src/main/java/com/upc/computer/service/impl/AuthServiceImpl.java:164
+    待办保存和版本核对  （搜 state_version=state_version+1）
+      backend/src/main/java/com/upc/computer/service/MesDurableRuntimeRepository.java:37
+    定时任务互斥  （搜 GET_LOCK）
+      backend/src/main/java/com/upc/computer/modules/cluster/ScheduledLeader.java:23
+    助手方案确认互斥  （搜 GET_LOCK）
+      backend/src/main/java/com/upc/computer/modules/cluster/ProposalLock.java:18
+  老师问  为什么已经用了 Redis，还要 Memcached 和 MySQL？
+  回答    这个项目分开使用。Redis 共享登录信息，Memcached 加速常查的基础资料，
+          MySQL 长期保存订单、待办和库存。缓存失效可以重新查，正式业务记录需要保留。
+
+【14】独立文件服务与跨节点读取  |  9.26、10.8、10.10 第 2 页架构图
+
+  现场讲  客户在节点一上传附件，下一次下载被分配到节点二。如果文件只在第一台的
+          本地磁盘，另一台就找不到。现在两个节点通过网络访问同一个文件服务。
+  原理    云配置下由 file-service 管理上传卷和图片卷。客户附件用随机文件名保存，
+          会话图片另外核对账号、会话和有效期。内部请求携带服务凭证。
+  看代码
+    独立服务的存取入口  （搜 /customer/save）
+      backend/src/main/java/com/upc/computer/controller/FileServiceMain.java:37
+    客户附件写入与读取  （搜 remote.post）
+      backend/src/main/java/com/upc/computer/modules/storage/CustomerFiles.java:32
+    会话图片读取限制  （搜 p.owner()）
+      backend/src/main/java/com/upc/computer/controller/SharedChatPhotos.java:25
+    跨节点和停机测试  （搜 twoClientsShareFiles）
+      backend/src/test/java/com/upc/computer/controller/DistributedServicesTest.java:24
+  老师问  文件服务停了怎么办？已经测过两台物理机吗？
+  回答    上传会明确返回 503，避免写到单台 MES 留下不一致的副本。重启后旧文件仍能读。
+          已在同一主机上用两个节点验证网络互读、会话隔离和恢复。跨物理机及文件服务
+          高可用需要另做验证。默认本地模式仍可沿用原存储。
+
+【17】页面压缩、数据压缩和浏览器缓存  |  主课件第 7 页
+
+  现场讲  同一个大屏，首次打开要下载页面、脚本、样式和统计数据。Nginx 把适合压缩的
+          内容压小再传，浏览器自动解压。下次访问，没变的脚本还可以直接复用。
+  原理    gzip 设了 1024 字节的体积门槛，包含 JavaScript、CSS、JSON 等类型。
+          带版本的静态资源允许缓存 30 天，入口 index.html 要重新验证，便于发现新版本。
+  看代码
+    压缩和缓存规则  （搜 gzip on）
+      backend/deploy/training/nginx/round-robin.conf:17
+    验证交付结果  （搜 gzip）
+      tools/training/frontend-delivery-audit.py:8
+  老师问  为什么有的小接口看不到 gzip？缓存会让大屏显示旧数据吗？
+  回答    过小的响应可能达不到门槛，浏览器还要支持压缩。可以在 F12 看 Content-Encoding
+          和实际传输大小。脚本长期缓存与业务统计更新是两件事，统计仍由接口重新获取。
+
+四、队友主讲的 11 项
+======================================================================
+
+【21】Apache POI 导出质检报告  |  10.17 第 1 页，必做组件
+
+  现场讲  质检员要交一份正式报告，不能只有页面截图。系统按检验单导出 Excel，
+          里面有“质检摘要”“检测项”“检验版本历史”三张表，方便核查整改前后的区别。
+  原理    后端在只读事务里取出已保存的记录。POI 创建一个工作簿，逐行把标准值、
+          实测值和结论写进单元格，再把生成的 XLSX 文件返回给浏览器。
+  看代码
+    先看三张工作表  （搜 new XSSFWorkbook）
+      backend/src/main/java/com/upc/computer/modules/quality/QualityWorkbook.java:10
+    后端取数  （搜 @Transactional）
+      backend/src/main/java/com/upc/computer/modules/quality/QualityExcelExporter.java:10
+    前端导出入口  （搜 VITE_TRAINING_POI）
+      frontend/src/modules/quality/components/QualityReportPanel.vue:121
+  老师问  导出的是页面上刚输入的内容吗？
+  回答    导出以已保存的记录为准。可以让老师对照检验单号和版本流水号，未保存的修改
+          不应被当成正式质检结果。
+
+【03】Web Service 工单追溯  |  主课件第 4 页
+
+  现场讲  老师给一个工单号，我们可以查这张工单的生产和质检线索。独立服务提供一份
+          接口说明，调用方按约定发送请求，拿到结果再显示在工单页。
+  原理    WSDL 是接口说明书，写清能调用什么、参数怎么传。SOAP 约定用 XML 组织请求
+          和回复。服务端由内嵌 Tomcat 接收请求，核对权限后按工单查询。
+  看代码
+    服务端接口说明和请求入口  （搜 wsdl()）
+      backend/services/integration-service/src/main/java/com/upc/training/integration/TraceSoapController.java:16
+    客户端组装和解析请求  （搜 trace(）
+      backend/src/main/java/com/upc/computer/modules/integration/TrainingIntegrationClient.java:31
+    实际查询  （搜 trace(）
+      backend/services/integration-service/src/main/java/com/upc/training/integration/IntegrationQueries.java:20
+    工单页面  （搜 生产追溯）
+      frontend/src/modules/traceability/WorkOrderView.vue:154
+  老师问  这和前面查库存的 RMI 有什么区别？
+  回答    RMI 双方约定 Java 接口，客户端像调 Java 方法一样访问远端。SOAP 双方按
+          XML 消息和接口说明交流，其他语言的系统也更容易按这份说明接入。
+
+【09】MySQL 主从复制  |  9.26 第 1 页第 1～2 条
+
+  现场讲  仓库刚确认入库，主库先记下这笔变动。从库收到主库的变更记录后，再按记录
+          执行一遍。这样历史报表就有机会分给另一台数据库处理。
+  原理    实训主库编号 101，从库编号 102。主库开启记录数据变动的 binlog。
+          每笔复制事务有唯一编号 GTID。程序比较已经执行过的事务编号集合，判断
+          从库有没有覆盖本次检查时主库已经提交的事务。
+  看代码
+    主从服务器配置  （搜 --server-id=101）
+      backend/deploy/training/compose.yaml:30
+    建立复制关系  （搜 SOURCE_AUTO_POSITION）
+      tools/training/replicate-stack.py:33
+    检查从库是否追平  （搜 GTID_SUBSET）
+      backend/src/main/java/com/upc/computer/modules/replication/ReplicaHealth.java:25
+  老师问  主库刚提交，从库一定立刻就能查到吗？
+  回答    不一定。网络和从库处理都要花时间。我们会检查复制进度，涉及当前库存和
+          放行的判断直接读主库。现场只看脚本，不重新初始化数据库。
+
+【10】读写分离  |  9.26 第 1 页第 3 条
+
+  现场讲  仓管正在确认入库，不能依据滞后的数据做决定。另一个人只是翻看已过账的
+          流水，满足条件时可以让从库处理，给主库减轻压力。
+  原理    数据源默认指向主库。允许分流的历史查询标有 @ReadReplica。程序执行前先看
+          有没有进行中的事务，再检查从库状态。未追平就走主库。允许重试的只读查询
+          如果遇到断连，可以切回主库重查。
+  看代码
+    先看哪些情况改走主库  （搜 healthy.getAsBoolean）
+      backend/src/main/java/com/upc/computer/modules/replication/ReadReplicaAspect.java:19
+    已过账流水  （搜 @ReadReplica）
+      backend/src/main/java/com/upc/computer/modules/warehouse/WarehouseLedgerQuery.java:28
+    质检历史报表  （搜 @ReadReplica）
+      backend/src/main/java/com/upc/computer/modules/quality/QualityReportHistoryService.java:35
+    默认数据库  （搜 setDefaultTargetDataSource）
+      backend/src/main/java/com/upc/computer/modules/replication/TrainingDataSources.java:20
+  老师问  既然拆出了库存查询服务，它就一定读从库吗？
+  回答    不一定。微服务回答“哪个程序来做”，读写分离回答“去哪台数据库查”。
+          库存对账服务用主库只读账号，历史流水符合条件才去从库。主从复制负责搬数据，
+          读写分离负责分配请求，这两件事可以分别检查。
+
+【24】Neo4j 安装与部分数据迁移  |  10.10 第 1 页第 1～2 条，选做
+
+  现场讲  给出一张订单，老师可能接着问关联了哪些工单、批次和质检记录。
+          我们把允许展示的业务对象画成点，把它们之间有依据的联系画成线。
+  原理    Compose 的 graph 配置启动 Neo4j。程序从 MySQL 提取指定订单的业务数据，
+          生成节点和关系，再按版本写入图数据库。每条关系都能回到来源记录核查。
+  看代码
+    图数据库容器和存储  （搜 neo4j:）
+      backend/deploy/training/compose.yaml:207
+    按订单生成业务数据  （搜 class TrainingGraphSource）
+      backend/src/main/java/com/upc/computer/modules/traceability/TrainingGraphSource.java:17
+    写入节点和关系  （搜 def write_generation）
+      backend/assistant/rag/src/mes_knowledge/graph/business_store.py:20
+    网页显示关系  （搜 <template>）
+      frontend/src/modules/traceability/TrainingBusinessGraph.vue:48
+  老师问  是否把 MySQL 整个搬到 Neo4j 里了？
+  回答    只复制指定范围的关系数据。例如选一张订单，沿着已有关系逐层查看关联工单。
+          没有来源依据的线不补画。库存数量和业务写入仍由 MySQL 管。
+
+【25】MySQL 与 Neo4j 怎样配合  |  10.10 第 1 页第 3 条，选做
+
+  现场讲  订单产生变化后，关系图也得跟着变。若图还没更新，用户应该知道当前看到的
+          关系可能过期，不能把旧关系当作最新结果。
+  原理    开启自动同步后，业务提交产生消息。同步程序收到消息，找到受影响的订单，
+          重新取数并更新图谱。读图时再计算 MySQL 来源数据的摘要，和图谱发布时保存的
+          摘要比较。摘要像一份内容校验值，内容变了就能发现。
+  看代码
+    接收变化并更新图谱  （搜 def consume）
+      tools/training/graph-sync.py:109
+    比较业务来源与图版本  （搜 fingerprint.equals）
+      backend/src/main/java/com/upc/computer/modules/traceability/TrainingGraphReader.java:35
+    自动同步服务配置  （搜 graph-sync:）
+      backend/deploy/training/graph-sync.yaml:12
+  老师问  更新不及时会怎样？
+  回答    来源不一致时接口返回业务码 409，提示关系正在同步或需要重新发布。
+          可以先查看 MySQL 业务单据。图谱用于追溯，不能靠图上的连线决定是否入库。
+
+【15】Vue、ECharts 统计图与地图  |  主课件第 7 页，10.15 第 1 页
+
+  现场讲  指挥中心要回答两个问题，车间现在做到哪一步了，订单主要来自哪些地区。
+          图表看数量和变化，地图看客户、订单及订购量在不同地区的分布。
+  原理    后端用 SQL 从业务表查询，把同一时点要展示的数据汇总成一份结果。
+          Vue 负责页面布局和更新，ECharts 按返回值绘制图表，地图组件把业务量与地区匹配。
+  看代码
+    大屏总入口  （搜 <template>）
+      frontend/src/modules/dashboard/CommandCenterView.vue:1
+    地图绘制  （搜 registerMap）
+      frontend/src/modules/dashboard/components/ChinaBusinessMap.vue:14
+    后端统计入口  （搜 snapshot(）
+      backend/src/main/java/com/upc/computer/modules/dashboard/CommandCenterService.java:28
+    数据库查询  （搜 @Select）
+      backend/src/main/java/com/upc/computer/mapper/CommandCenterMapper.java:13
+  老师问  怎么证明这些数字来自数据库？
+  回答    打开 F12，找 command-center 请求，比对接口返回值和图上的同一指标。
+          再回到对应工单或入库流水核对。要分清订单张数和订购件数，它们的单位不同。
+
+【16】WebSocket 实时刷新  |  10.15 第 1 页
+
+  现场讲  仓管确认入库后，大屏不用等人按刷新。服务器先告诉页面“有变动”，
+          页面收到消息后再查一次后端，拿到新的统计数字。
+  原理    WebSocket 保持一条长连接，服务端按账号和角色发提示。大屏把短时间内的
+          多条变化合并，约 80 毫秒后发起查询。查询期间又来消息会补查。断线重连会
+          补读，另外每 30 秒定时查一次，降低漏掉变化的风险。
+  看代码
+    大屏如何合并通知和回查  （搜 queueRefresh）
+      frontend/src/modules/dashboard/useCommandCenter.js:38
+    前端建立连接  （搜 new WebSocketClass）
+      frontend/src/modules/realtime/productionEvents.js:11
+    后端判断谁能收到消息  （搜 visible(）
+      backend/src/main/java/com/upc/computer/modules/realtime/RealtimeHub.java:42
+    五段业务与大屏验收  （搜 readAfterEventMs）
+      tools/training/five-stage-e2e-audit.py:205
+  老师问  为什么不直接把每条消息里的数量加到大屏上？
+  回答    消息可能重复、延迟或漏收，页面自己加减会算错。重新查询能拿到后端统一计算的
+          结果。80 毫秒只是合并消息的等待时间，不能把它说成完整刷新耗时。
+          12 月 18 日实测正常批和返修批共收到 48 条业务事件，18 个大屏检查点全部通过。
+
+【18】Log4j2 日志管理  |  主课件第 8 页，10.17 第 1 页必做组件
+
+  现场讲  如果有人说“刚才点击入库很慢”，我们需要先找到那一次请求。系统给请求
+          分配 traceId，可以理解成一次请求的查询编号，方便从很多条日志里找出它。
+  原理    请求进入时记录追踪编号、节点、访问路径和耗时等信息。异步任务保留关联信息。
+          Log4j2 按配置输出日志并滚动归档，避免所有记录只堆在一个越来越大的文件里。
+  看代码
+    追踪编号与节点响应头  （搜 setHeader("X-Trace-Id"）
+      backend/src/main/java/com/upc/computer/modules/observability/RequestTraceFilter.java:31
+    日志格式与归档  （搜 RollingFile）
+      backend/src/main/resources/log4j2-spring.xml:9
+    异步传递追踪信息  （搜 MDC.getCopyOfContextMap）
+      backend/src/main/java/com/upc/computer/modules/observability/TraceConfiguration.java:30
+  老师问  工单号和 traceId 都能查，为什么要两个？
+  回答    一张工单可能经过派工、报工、送检和入库，产生多次请求。工单号用来查整笔
+          业务，traceId 用来找其中某次请求的处理细节。演示时不要展示登录令牌和密钥。
+
+【19】运行监控、告警与故障诊断  |  主课件第 2、8 页
+
+  现场讲  日志能查某一次发生了什么，运行监控把一段时间的情况放在一起看。
+          比如历史报表变慢，可以先查从库有没有落后，再看请求是否集中回到了主库。
+  原理    管理员页面从后端取运行指标。启用独立监控服务后，定时采样并保存历史。
+          默认每 10 秒采一次，连续两次异常才开告警，连续两次健康才解除。
+          从告警时间线找到对应时段，再用节点和追踪编号查具体请求。
+  看代码
+    管理员监控页面  （搜 <template>）
+      frontend/src/modules/observability/OperationsView.vue:1
+    后端指标接口  （搜 class TrainingOperations）
+      backend/src/main/java/com/upc/computer/modules/observability/TrainingOperations.java:14
+    连续异常与恢复判断  （搜 def evaluate）
+      backend/services/operations-monitor/history.py:103
+    索引请求日志  （搜 def parse_mes）
+      backend/services/operations-monitor/log_index.py:23
+  老师问  为什么异常一次不马上告警？
+  回答    一次采样可能恰好遇到短暂抖动。连续判断能减少误报，代价是确认告警需要时间。
+          如果采不到数据，也不能直接宣布服务已经恢复。
+
+【20】JMeter 性能对照与质检列表优化  |  主课件第 8 页
+
+  现场讲  以前打开质检列表，拿到多张检验单后，还会一行一行地查各自送检量。
+          现在先收集检验单号，批量查询送检数，再把结果对应回每一行。
+  原理    举个例子，20 行各查一次，就可能额外访问数据库 20 次。合并后能减少往返。
+          这里的 20 行是举例。实际测试还比较了优化前后的 21 行返回内容，避免少查数据
+          造成“看起来更快”。
+  看代码
+    质检列表怎样调用批量查询  （搜 inspectionSubmitQuantities）
+      backend/src/main/java/com/upc/computer/service/impl/QualityServiceImpl.java:95
+    批量取得送检数量  （搜 inspectionSubmitQuantities(）
+      backend/src/main/java/com/upc/computer/service/MesWorkflowService.java:403
+    JMeter 测试计划  （搜 TestPlan）
+      tools/performance/jmeter/core-read-baseline.jmx:2
+    验收条件与性能对照表  （搜 447 ms）
+      docs/training/acceptance.md:90
+  老师问  你们怎么证明性能提升了？为什么没有只报平均值？
+  回答    11 月 30 日在同一 Docker 虚拟机中做对照，每轮 10 秒。10 并发下，质检列表
+          单节点的 p95 从 447 毫秒降到 40 毫秒，双节点轮询从 260 毫秒降到 67 毫秒。
+          p95 是把耗时从短到长排，约 95% 的请求不超过这个数。它能看出多数用户在
+          较慢情况下要等多久。以上是指定接口的短时测试，不能推算全系统或公网容量。
+
+
+五、老师随机点名时，两人都要会答
+======================================================================
+
+1. 从浏览器到数据库，完整走一遍。
+   浏览器发请求 → Nginx 选节点 → Tomcat 接收 → MES 校验身份和业务规则 → MySQL 保存。
+   提交后，后台把待发事件送给 RabbitMQ。通知服务处理收件箱，实时服务提醒有权限的页面，
+   大屏再回查最新统计。并非每次操作都要经过所有服务，查库存和确认入库走的路径就不同。
+
+2. 报工重试、通知重发和入库重复点击，保护措施一样吗？
+   报工核对原请求编号和内容。通知用事件编号去重。入库核对来源凭证、放行和已处理记录。
+   三处都在防重复，但各自认的是不同的业务凭据。
+
+3. 为什么要同时有缓存、从库和负载均衡？
+   缓存让相同资料少查几次。从库分担一部分允许分流的查询。
+   负载均衡把 HTTP 请求分给多个应用节点。它们分别解决不同位置的压力。
+
+4. 三个必做组件，一句话怎么记？
+   Log4j2 记下发生了什么。POI 把质检结果写成 Excel。Jackson 把消息写成 JSON 再读回来。
+   项目依赖可以从 backend/pom.xml 找，现场还要展示具体调用，不能只展示依赖名称。
+
+5. 如果老师问测试依据？
+   12 月 18 日在数据副本上跑了正常批 12 件、返修批 10 件，最终核对两笔入库流水，
+   重复确认都被拒绝。大屏检查点 18 个。助手另测了普通问答、查库存和待确认提醒，
+   没有让助手真正执行提醒。不同日期的性能测试和本轮功能验收应分开介绍。
+   现场只展示演示副本或脱敏记录，不公开账号口令、密钥、真实客户信息。
+
+
+六、原清单剩下的三项怎么回答
+======================================================================
+
+06  公网云平台部署  |  主课件第 4 页
+    已提供独立版本镜像、HTTPS 入口、配置预检和回退说明。本地用临时证书做了演练。
+    公网云主机、正式域名、异地恢复和云端回滚还没有完成实地验收。
+    云环境叠加配置  （搜 edge:）
+      backend/deploy/training/cloud.yaml:98
+    部署前检查  （搜 def check）
+      tools/training/cloud-preflight.py:32
+    部署与回退步骤  （搜 云部署准备与回退）
+      backend/deploy/training/README.md:129
+
+23  每人额外复用两个组件  |  10.17 第 1 页，选做
+    建议你准备 JJWT 和 OkHttp，队友准备 Hutool 和 MyBatis。
+    项目里能找到以下实际调用。答辩主讲分工不能替代个人开发证明，每人另备自己的提交、
+    调试过程或测试记录。需要说明自己具体做过什么，别把共同使用说成个人独立开发。
+    你讲 JJWT，签发和核验登录令牌  （搜 Jwts.）
+      backend/src/main/java/com/upc/computer/common/JwtUtil.java:41
+    你讲 OkHttp，调用 Dify 工作流并设置超时  （搜 new OkHttpClient.Builder）
+      backend/src/main/java/com/upc/computer/assistant/v2/agent/DifyWorkflowClient.java:31
+    队友讲 Hutool，用内容摘要核对同一请求  （搜 DigestUtil.sha256Hex）
+      backend/src/main/java/com/upc/computer/modules/quality/QualitySampleEvidenceService.java:155
+    队友讲 MyBatis，用 SQL 取大屏业务数据  （搜 @Select）
+      backend/src/main/java/com/upc/computer/mapper/CommandCenterMapper.java:13
+
+26  JavaFX  |  主课件第 7 页，10.15 第 1 页
+    项目采用浏览器端 Vue、ECharts 和 WebSocket，完成统计图、地图和实时刷新。
+    JavaFX 是桌面界面技术，本项目没有采用。如果老师单独要求展示 JavaFX，需要如实说明。
+
+最后一句
+    “我们用同一张工单说明系统怎么协作，用一笔入库流水核对结果，再用请求日志和
+    性能对照说明改动带来了什么效果。这样既能看到功能，也能核实数据是否正确。”
+
+七、现场打开读写分离和终端  |  2026-12-19 补充
+======================================================================
+
+建议你操作，队友解释。两人先看一遍，现场 1 分钟就能演示。
+
+第一步  看结果
+  进入启用了主从数据源的实训环境，用管理员账号打开“系统管理工作台 → 读写分离”。
+  页面地址是实训前端地址加 /system/replication，点击“重新检测”。
+  如果只想对照效果，仓库里的 backend/docs/replication-demo.png 是实测截图。
+
+第二步  选一行讲清楚
+  “请看库存流水这一行，左边的普通查询实际读了从库 102，右边指定主库后读了 101。
+  这是同一个历史接口的两次读取。mes-a、mes-b 负责处理请求，101、102 才是数据库。
+  数据库编号来自 SQL 的 @@server_id。GTID 检查能说明采样时从库有没有追上主库。”
+  两次读都只展示最多 100 条，不能只凭条数相同就说主从完全一致。
+  两次操作都是 GET。右边用请求头 X-MES-Primary 指定读主库，没有修改和新增业务记录。
+  老师问写入去哪里，打开下方默认主库配置和仓储确认方法。这个页面本身没有模拟写入。
+  碰到普通查询也走主库，先等 4 秒再试。刚写完或从库落后时，优先读主库能避免看旧数据。
+
+第三步  对照代码，按 Ctrl+P 搜文件，再用 Ctrl+F 搜括号里的词
+  frontend/src/modules/observability/ReplicationView.vue              （重新检测）
+  frontend/src/modules/observability/replication.js                   （sampleRouting）
+  backend/src/main/java/com/upc/computer/modules/replication/TrainingHistory.java
+    搜 @@server_id，查看同一次读事务是如何取得数据库编号的。
+  backend/src/main/java/com/upc/computer/modules/replication/TrainingHistoryController.java
+    搜 X-MES-DB-Server-Id，查看查询结果如何写到响应头。
+  backend/src/main/java/com/upc/computer/modules/replication/TrainingDataSources.java
+    搜 setDefaultTargetDataSource，默认数据源是主库。
+  backend/src/main/java/com/upc/computer/service/MesWorkflowService.java
+    搜 private Map<String, Object> confirmInbound，查看入库写入前的校验。
+
+第四步  在项目根目录打开 PowerShell，运行下面一行
+  python tools/training/show-training.py
+
+  需要本机实训入口 127.0.0.1:28090、Python 的 requests 包和实训管理员账号。
+  默认从 tools/performance/jmeter/accounts.local.csv 读取 admin，没有该文件则提示输入密码。
+  输出有应用节点、复制判断、三类实际读库结果、缓存、消息队列和实时连接采样。
+  同一条命令每次都会重新发请求，编号和网页那轮不一样。想找网页那轮，用下一步。
+  已有实训私有目录的电脑还可以安装 PyMySQL，执行下面两行核对主从线程和延迟。
+  $stage = (Get-Content tmp/all-training-stage.txt -First 1).Trim()
+  python tools/training/show-training.py --stage "$stage"
+
+第五步  在同一个 PowerShell 窗口查看两个节点最近的请求，一行一条
+  docker logs --since 5m mes-training-20261130-mes-a-1 2>&1 | Select-String 'path=/training/history/'
+  docker logs --since 5m mes-training-20261130-mes-b-1 2>&1 | Select-String 'path=/training/history/'
+
+  只看一个节点可能漏掉另一半请求。网页上每格的请求编号前 12 位可在日志中搜索。
+  旧镜像的日志能看到 trace、路径、耗时和节点，实际库号看页面或终端检查脚本。
+  使用本次新镜像后，这三类请求还会记录 dbServerId 和 forcedPrimary。
+  dbServerId=- 表示这次响应没有提供库号，不能据此推断走了主库。
+  项目名如有变化，先用 docker ps 查实际容器名。不要投屏配置文件、请求令牌或账号密码。
+
+哪些内容适合在哪儿展示
+  09、10、11、12、18   看读写分离页面、两个应用节点的终端日志、浏览器响应头。
+  02、07、08、16、19   脚本看消息、缓存和连接数。改缓存和大屏刷新还需对照实际业务。
+  01、03、04、05、13、14、22   结合独立服务、Compose、业务操作和测试。主程序不会逐项打印。
+  15、17、20、21、24、25   分别展示大屏地图、网络压缩、压测对照、Excel 和订单图谱。
+  看到 API 返回 200 只说明该请求成功。不能凭一行日志证明整项功能全部通过。
