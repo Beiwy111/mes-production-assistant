@@ -71,5 +71,5 @@ Files: `MesWorkflowService.java`, `QualityTraceEvidence.java` as necessary, `Cor
 - [x] Full frontend Node suite and all-feature production build pass.
 - [x] Existing Python graph and monitoring/data/tool guard tests pass.
 - [x] Fresh independent review; resolve material findings and test affected paths.
-- [ ] Confirm protected-file hashes unchanged, record evidence and sync verified changes into original checkout.
-- [ ] Deliver a concise Chinese result and local acceptance report; no remote push.
+- [x] Confirm protected-file hashes unchanged, record evidence and sync verified changes into original checkout.
+- [x] Deliver a concise Chinese result and local acceptance report; no remote push.
