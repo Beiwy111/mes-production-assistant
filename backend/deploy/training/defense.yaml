@@ -1,0 +1,25 @@
+# Local demonstration only. Reuse the cloud workers without replacing the
+# loopback ports, nginx, assistant or database configuration of this stack.
+x-remote: &remote
+  INVENTORY_URL: http://inventory-query:8096
+  INVENTORY_TOKEN: ${INVENTORY_TOKEN:?Set the private inventory token}
+  MES_FILES_URL: http://file-service:8097
+  MES_FILES_TOKEN: ${MES_FILES_TOKEN:?Set the private file token}
+
+services:
+  inventory-query:
+    extends: {file: cloud.yaml, service: inventory-query}
+  file-service:
+    extends: {file: cloud.yaml, service: file-service}
+  mes-a:
+    environment: *remote
+    volumes: !override ["mes-a-logs:/var/log/mes"]
+    depends_on:
+      inventory-query: {condition: service_healthy}
+      file-service: {condition: service_healthy}
+  mes-b:
+    environment: *remote
+    volumes: !override ["mes-b-logs:/var/log/mes"]
+    depends_on:
+      inventory-query: {condition: service_healthy}
+      file-service: {condition: service_healthy}

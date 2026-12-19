@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Stage, [string]$Release='20261130')
+param([Parameter(Mandatory=$true)][string]$Stage, [string]$Release='20261130', [switch]$Defense)
 $ErrorActionPreference='Stop'
 $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $trainingRoot=[IO.Path]::GetFullPath($Stage)
@@ -6,6 +6,8 @@ if($trainingRoot.StartsWith($repositoryRoot.TrimEnd('\')+'\',[StringComparison]:
 $settings=Get-Content -LiteralPath "$trainingRoot\stack-private.json" -Raw|ConvertFrom-Json
 if($settings.project -ne 'mes-training-20261130'){throw 'Isolated training project required'}
 $graphEnabled=@(Get-Content -LiteralPath "$trainingRoot\stack.env") -contains 'TRAINING_GRAPH_ENABLED=true'
+$Defense = $Defense -or (Test-Path -LiteralPath "$trainingRoot\defense-private.env")
+if($Defense -and (!$graphEnabled -or $Release -eq '20261130')){throw 'Defense requires a prepared graph and a new release tag. Keep the assistant image unchanged.'}
 [void][IO.Directory]::CreateDirectory((Join-Path $trainingRoot 'checks'))
 Push-Location $repositoryRoot
 try{
@@ -30,6 +32,12 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Artifact contract verification regression failed'}
     $previous=@{}
     try{
+        if($Defense){
+            foreach($name in 'VITE_TRAINING_OPERATIONS','VITE_TRAINING_GRAPH_AUTO_SYNC'){
+                $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
+                [Environment]::SetEnvironmentVariable($name,'true','Process')
+            }
+        }
         foreach($name in 'VITE_TRAINING_INTEGRATION','VITE_TRAINING_REPLICATION','VITE_TRAINING_REALTIME','VITE_TRAINING_POI','VITE_TRAINING_GRAPH'){$previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process');[Environment]::SetEnvironmentVariable($name,$(if($name -eq 'VITE_TRAINING_GRAPH' -and !$graphEnabled){'false'}else{'true'}),'Process')}
         Push-Location frontend
         try{npx vite build --outDir "$trainingRoot/frontend" *> "$trainingRoot/checks/build-frontend.log";if($LASTEXITCODE -ne 0){throw 'Frontend build failed'}}finally{Pop-Location}

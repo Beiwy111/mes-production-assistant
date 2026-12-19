@@ -1,4 +1,5 @@
-param([Parameter(Mandatory=$true)][string]$Stage,[switch]$WithGraph,[switch]$WithGraphSync,[switch]$WithMonitoring)
+param([Parameter(Mandatory=$true)][string]$Stage,[switch]$WithGraph,[switch]$WithGraphSync,[switch]$WithMonitoring,
+      [switch]$Defense,[string]$Release)
 $ErrorActionPreference='Stop'
 $repositoryRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $trainingRoot=[IO.Path]::GetFullPath($Stage)
@@ -6,6 +7,13 @@ $settings=Get-Content -LiteralPath "$trainingRoot\stack-private.json" -Raw|Conve
 if($settings.project -ne 'mes-training-20261130' -or $settings.database -ne 'mes_training'){throw 'Isolated training project required'}
 foreach($file in 'stack.env','assistant-gateway.env','assistant-runtime.env','nginx-active.conf','frontend/index.html'){if(!(Test-Path -LiteralPath (Join-Path $trainingRoot $file))){throw "Training setup incomplete: $file"}}
 $arguments=@('compose','--env-file',"$trainingRoot/stack.env",'-f',"$repositoryRoot/backend/deploy/training/compose.yaml",'--profile','apps','--profile','assistant')
+if($Defense -or (Test-Path -LiteralPath "$trainingRoot/defense-private.env")){
+    $options=@('--stage',$trainingRoot)
+    if($Release){$options+=@('--release',$Release)}
+    python "$PSScriptRoot/start-defense.py" @options
+    if($LASTEXITCODE){throw 'Defense readiness failed. Check the named service before presenting.'}
+    return
+}
 if($WithGraphSync){$arguments+=@('-f',"$repositoryRoot/backend/deploy/training/graph-sync.yaml")}
 if($WithMonitoring){
     $monitorEnv=Join-Path $trainingRoot 'operations-private.env'

@@ -146,6 +146,40 @@ schema-v1 导出/发布/读取的节点和关系各限 5,000，超过范围明�
 处置时先查看告警首次发生时间、最近一次变化及相关日志。复制落后时核对 `SHOW REPLICA STATUS` 中的两个线程和实际 GTID；从库不可达时核对副本进程与端口。图谱不可读时核对本实训 Neo4j，待处理消息持续增长时核对 `graph-sync` 消费者、重试日志及源订单指纹。恢复后从时间线查看自动解除记录。要停用监控，可停止本项目的 `operations-monitor` 并用原选项启动 MES，保留历史卷。
 
 <a id="cloud"></a>
+## 本机答辩联调
+
+使用已经配置好主从、消息队列、图谱授权订单、前端和登录账号的独立实训环境。已有部署可以在项目根目录直接检查。需要 Docker Desktop、Python 的 requests 和本机的 `tools/performance/jmeter/accounts.local.csv`，凭据保存在项目外或本机忽略文件中。
+
+```powershell
+python tools/training/start-defense.py --check
+```
+
+本机已启用答辩配置时，以下命令恢复服务并复用实训目录里的版本和密钥。没有路径记录时，手动把 `$trainingStage` 设为已有实训目录。
+
+```powershell
+$trainingStage = (Get-Content tmp/all-training-stage.txt -First 1).Trim()
+.\tools\training\Start-TrainingStack.ps1 -Stage $trainingStage -Defense
+```
+
+首次给已有实训环境安装此版本时，先按上文备份 MySQL 和专用图谱卷，确认授权订单、原文件卷和独立 Neo4j 已经准备好。使用新的镜像标签，保留助手使用的 20261130 镜像。
+
+```powershell
+$release = Get-Date -Format 'yyyyMMdd-HHmmss'
+.\tools\training\Build-TrainingStack.ps1 -Stage $trainingStage -Defense -Release $release
+.\tools\training\Start-TrainingStack.ps1 -Stage $trainingStage -Defense -Release $release
+```
+
+首次启动在外部实训目录生成 `defense-private.env`。保留该文件后，常规启动也复用答辩配置。启动程序叠加 `graph-sync.yaml`、`operations-monitor.yaml` 和 `defense.yaml`，只更新专用图数据库、两个 MES 节点及相关服务。助手仍独立运行。文件服务接管原 uploads 和 shared-images 卷。库存服务使用只读账号。两个内部服务只在 Docker 网络上监听，无需在浏览器打开 8096 或 8097。
+
+看到 `MES training ready` 后打开 [实训入口](http://127.0.0.1:28090)。检查脚本会登录管理员，预读两台节点和代理入口的授权图谱，核实 SQL 来源、自动模式、双节点采样时效及告警列表。等待期间若同步异常，先查看 `docker logs --tail 10 mes-training-20261130-graph-sync-1`。无需重新初始化数据库。
+
+| 登录角色 | 演示操作 | 现场核对 |
+| --- | --- | --- |
+| 生产主管 | 生产工单 → 关系追溯 → 重新核对 | SQL 来源已核对、业务提交后自动同步。相同来源复用原版本，窗口每 5 秒核对一次 |
+| 管理员 | 系统管理工作台 → 运行监控 | 切换采样节点、历史时段和告警状态。正常时活动告警可以为空 |
+| 仓储人员 | 库存异常联查 → 翻页 → 核对 | 可查库存和流水明细，演示无需提交盘点 |
+| 技术演示 | 查看检查脚本的 file-service 和 inventory-query 状态 | 配合 `DistributedServicesTest` 演示跨客户端存取，避免向业务卷写演示文件 |
+
 ## 云部署准备与回退
 
 [cloud.yaml](cloud.yaml) 叠加在基础 Compose 上。两个 MES 节点只挂日志卷，客户附件和会话图片通过内网 HTTP 交给 file-service。未加载此配置时，原应用沿用本地存储和本地查询，既有服务无需切换。云配置只发布 443，内部还需使用可信私网，跨主机时应通过加密隧道或带 TLS 的内部网关连接。

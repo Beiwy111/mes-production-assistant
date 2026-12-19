@@ -6,6 +6,23 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 class GraphReadBudgetTest {
+    @Test void aColdGraphMayRetryOneTimedOutReadButNeverRetryRejectedQueries() throws Exception {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var reader = new TrainingGraphReader("http://neo4j:7474", "x".repeat(32)) {
+            @Override protected ArrayNode query(String statement, Map<String,Object> parameters) throws Exception {
+                int count = calls.incrementAndGet();
+                if (statement.equals("rejected")) throw new java.io.IOException("Graph rejected query");
+                if (count != 2) throw new java.net.http.HttpTimeoutException("cold start");
+                return new ObjectMapper().createArrayNode().add("ready");
+            }
+        };
+        assertThat(reader.readQuery("cold", Map.of()).get(0).asText()).isEqualTo("ready");
+        assertThatThrownBy(() -> reader.readQuery("offline", Map.of()))
+                .isInstanceOf(java.net.http.HttpTimeoutException.class);
+        assertThat(calls.get()).isEqualTo(4);
+        assertThatThrownBy(() -> reader.readQuery("rejected", Map.of())).hasMessage("Graph rejected query");
+        assertThat(calls.get()).isEqualTo(5);
+    }
     @Test void anOversizedExportIsRejectedAsBudgetExceededBeforeReadingAnyGraph(){
         var node=new GraphExport.Node("Order:1","Order","customer_order","1",Map.of());var sql=new GraphExport("1","export",Map.of("orderPk","1"),"a","b",true,Collections.nCopies(5001,node),List.of(),List.of());var reader=new TrainingGraphReader("http://neo4j:7474","x".repeat(32)){@Override protected ArrayNode query(String q,Map<String,Object> p){throw new AssertionError("over-budget export reached graph transport");}};assertThatThrownBy(()->reader.read(sql)).isInstanceOfSatisfying(com.upc.computer.common.BusinessException.class,e->assertThat(e.getCode()).isEqualTo(413));
     }
