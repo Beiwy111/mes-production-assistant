@@ -6,6 +6,12 @@
   </Properties>
   <Appenders>
     <Console name="Console" target="SYSTEM_OUT"><PatternLayout pattern="${pattern}"/></Console>
+    <!-- A paused IDE terminal must not stall HTTP threads. The file sink stays independent. -->
+    <!-- Default blocking mode delegates overflow to ConsoleQueueFullPolicy.
+         blocking="false" would print an error synchronously on the full terminal. -->
+    <Async name="AsyncConsole" bufferSize="1024" shutdownTimeout="1000">
+      <AppenderRef ref="Console"/>
+    </Async>
     <RollingFile name="Rolling" fileName="${dir}/mes.log" filePattern="${dir}/archive/mes-%d{yyyy-MM-dd}-%i.log.gz">
       <PatternLayout pattern="${pattern}"/>
       <Policies><TimeBasedTriggeringPolicy/><SizeBasedTriggeringPolicy size="20 MB"/></Policies>
@@ -18,6 +24,9 @@
     <Logger name="com.upc.computer" level="${env:MES_LOG_LEVEL:-INFO}"/>
     <Logger name="org.springframework.jdbc" level="WARN"/>
     <Logger name="org.mybatis" level="WARN"/>
-    <Root level="INFO"><AppenderRef ref="Console"/><AppenderRef ref="Rolling"/></Root>
+    <Root level="INFO">
+      <AppenderRef ref="Rolling"/>
+      <AppenderRef ref="${spring:mes.logging.console-appender:-Console}"/>
+    </Root>
   </Loggers>
 </Configuration>

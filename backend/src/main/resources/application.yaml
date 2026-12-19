@@ -71,15 +71,20 @@ file:
 mybatis:
   type-aliases-package: com.upc.computer.entity
   configuration:
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # Route SQL through log levels so request threads never print result sets directly.
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
     map-underscore-to-camel-case: true
 
 logging:
   level:
-    com.upc.computer.mapper: debug
-    org.apache.ibatis: debug
-    org.mybatis: debug
-    java.sql: debug
+    com.upc.computer.mapper: info
+    org.apache.ibatis: info
+    org.mybatis: info
+    java.sql: info
+
+mes:
+  logging:
+    console-appender: AsyncConsole
 
 # YOLO 外观缺陷检测 — 对应项目目录 Mobile-Phone-Defect（运行 start-yolo.bat）
 yolo:
