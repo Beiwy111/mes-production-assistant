@@ -24,6 +24,7 @@ const dashboardRoutes = [
 
 const businessRoutes = [
   { path: 'system/user', component: () => import('@/views/system/UserView.vue'), meta: { title: '用户管理' } },
+  { path: 'system/distributed', component: () => import('@/modules/observability/DistributedView.vue'), meta: { title: '分布式运行监控', roleKey: 'admin', preloadSnapshot: false } },
   { path: 'system/replication', component: () => import('@/modules/observability/ReplicationView.vue'), meta: { title: '数据库读写分离', roleKey: 'admin' } },
   { path: 'system/operations', component: () => import('@/modules/observability/OperationsView.vue'), meta: { title: '运行监控', roleKey: 'admin' } },
   { path: 'system/role', component: () => import('@/views/system/RoleView.vue'), meta: { title: '角色管理' } },

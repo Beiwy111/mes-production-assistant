@@ -562,6 +562,12 @@ function ensureSystemGroup(menus) {
       if (!paths.has(e.path)) system.children.push(e)
     })
   }
+  if (!system.children.some((item) => item.path === '/system/distributed')) {
+    const board = system.children.findIndex((item) => item.path === BOARD_PATH)
+    system.children.splice(board < 0 ? system.children.length : board + 1, 0, {
+      menuId: 902, menuName: '分布式运行监控', path: '/system/distributed'
+    })
+  }
   return system
 }
 

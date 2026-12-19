@@ -8,6 +8,7 @@
     @filter-change="onFilterChange"
   >
     <template #header-actions>
+      <el-button v-if="operationsEnabled" type="primary" plain size="small" @click="$router.push('/system/distributed')">分布式运行监控</el-button>
       <el-button v-if="replicationEnabled" size="small" @click="$router.push('/system/replication')">读写分离</el-button>
       <el-button v-if="operationsEnabled" size="small" @click="$router.push('/system/operations')">运行监控</el-button>
       <el-button
@@ -47,6 +48,12 @@ const replicationEnabled = operationsEnabled || import.meta.env.VITE_TRAINING_RE
 </script>
 
 <style scoped>
+:deep(.lite-topbar), :deep(.lite-topbar__tools) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+:deep(.lite-topbar__tools .el-button + .el-button) { margin-left: 0; }
+
 .global-ai-button {
   border: 0;
   color: #073848;
