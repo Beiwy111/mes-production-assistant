@@ -13,12 +13,12 @@
         <el-option v-for="s in DISPATCH_STATUS" :key="s" :label="s" :value="s" />
       </el-select>
       <el-button type="warning" @click="openAutoDispatch">一键派工</el-button>
-      <el-button type="primary" @click="openManualDispatch">手动派工</el-button>
+      <el-button type="primary" @click="openManualDispatch()">手动派工</el-button>
       <el-button @click="openExceptions('')">异常联查</el-button>
-      <el-button @click="refresh">刷新</el-button>
+      <el-button @click="refresh(true)">刷新</el-button>
     </div>
 
-    <el-table :data="filteredDispatches" border stripe size="small">
+    <el-table :data="pageData" border stripe size="small">
       <el-table-column prop="id" label="派工单号" width="130" />
       <el-table-column prop="workOrderNo" label="工单号" width="130" />
       <el-table-column prop="processStep" label="工序" width="100" />
@@ -37,6 +37,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="filteredDispatches.length" hide-on-single-page background layout="prev, pager, next" />
 
     <DispatchExceptions v-if="exceptionsOpen" :initial-no="exceptionNo" @close="exceptionsOpen=false" @changed="refresh(true)" />
     <el-dialog :model-value="!!timeNo" :title="'生产记录 · '+timeNo" width="min(960px,95vw)" @close="timeNo=''">
@@ -53,6 +54,7 @@
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { computed, ref, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -137,6 +139,8 @@ function removeDispatch(row) {
     message: `确定删除派工 ${row.id}？`,
   }).catch(() => {})
 }
+
+const { pageNum, pageSize, pageData } = usePagedRows(filteredDispatches, [keyword, statusFilter], 20)
 </script>
 
 <style scoped>

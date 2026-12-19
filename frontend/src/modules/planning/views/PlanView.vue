@@ -12,20 +12,20 @@
         <div class="wb__head-actions">
           <el-button size="small" type="success" plain @click="openSmart()">智能排产</el-button>
           <el-button size="small" plain @click="openManual()">手动排产</el-button>
-          <el-button size="small" plain @click="refresh">刷新</el-button>
+          <el-button size="small" plain @click="refresh(true)">刷新</el-button>
         </div>
       </div>
 
-      <el-tabs v-model="activeTab" class="wb-tabs" @tab-change="onTabChange">
+      <el-tabs v-model="activeTab" class="wb-tabs">
         <!-- 待排订单 -->
-        <el-tab-pane label="待排订单" name="pending">
+        <el-tab-pane label="待排订单" name="pending" lazy>
           <div class="wb-pane">
             <div class="wb-toolbar">
               <el-input v-model="pendingKw" clearable placeholder="订单号/型号" class="wb-toolbar__field wb-toolbar__field--wide" />
               <span class="wb-toolbar__hint">共 {{ filteredPending.length }} 笔待排订单</span>
             </div>
             <div class="wb-table-wrap">
-              <el-table :data="filteredPending" border size="small" height="100%" class="wb-table" highlight-current-row @row-click="onPendingRowClick">
+              <el-table :data="pendingPage" border size="small" height="100%" class="wb-table" highlight-current-row @row-click="onPendingRowClick">
                 <el-table-column prop="id" label="订单编号" min-width="130" />
                 <el-table-column prop="productModel" label="产品型号" min-width="140" show-overflow-tooltip />
                 <el-table-column prop="quantity" label="数量" min-width="72" align="right" />
@@ -42,11 +42,12 @@
                 </el-table-column>
               </el-table>
             </div>
+            <el-pagination v-model:current-page="pendingNum" :page-size="pendingSize" :total="filteredPending.length" hide-on-single-page background layout="prev, pager, next" />
           </div>
         </el-tab-pane>
 
         <!-- 生产计划 -->
-        <el-tab-pane label="生产计划" name="plans">
+        <el-tab-pane label="生产计划" name="plans" lazy>
           <div class="wb-pane">
             <div class="wb-toolbar">
               <el-input v-model="filters.orderNo" clearable placeholder="订单号" class="wb-toolbar__field" />
@@ -112,9 +113,9 @@
         </el-tab-pane>
 
         <!-- 甘特排程 -->
-        <el-tab-pane label="甘特排程" name="gantt">
+        <el-tab-pane label="甘特排程" name="gantt" lazy>
           <div class="wb-pane wb-pane--gantt">
-            <PlanGanttChart
+            <PlanGanttChart v-if="activeTab === 'gantt'"
               :rows="ganttDisplayRows"
               :dependencies="ganttDeps"
               :conflict-indices="ganttConflicts"
@@ -128,7 +129,7 @@
         </el-tab-pane>
 
         <!-- 产能负荷 -->
-        <el-tab-pane label="产能负荷" name="capacity">
+        <el-tab-pane label="产能负荷" name="capacity" lazy>
           <div class="wb-pane">
             <div class="wb-toolbar">
               <el-radio-group v-model="capacityView" size="small">
@@ -200,7 +201,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useMesStore } from '@/stores/mes'
@@ -208,7 +209,7 @@ import { useUserStore } from '@/stores/user'
 import { PLAN_STATUS } from '@/mock/constants'
 import { navigateToSmartScheduling } from '@/modules/planning/composables/usePlannerAgent'
 import ManualPlanWizard from '@/modules/planning/components/ManualPlanWizard.vue'
-import PlanGanttChart from '@/modules/planning/components/PlanGanttChart.vue'
+const PlanGanttChart = defineAsyncComponent(() => import('@/modules/planning/components/PlanGanttChart.vue'))
 import PlanDetailPanel from '@/modules/planning/components/PlanDetailPanel.vue'
 import PlanRescheduleDialog from '@/modules/planning/components/PlanRescheduleDialog.vue'
 import {
@@ -228,7 +229,7 @@ import {
   computeKitRate,
   parseDate
 } from '@/modules/planning/utils/planMetrics'
-import { exportPlanRows, formatPlanExportFilename } from '@/modules/planning/utils/planExcelExport'
+import { usePagedRows } from '@/composables/useRuoyiTable'
 
 const mes = useMesStore()
 const userStore = useUserStore()
@@ -293,6 +294,8 @@ const filteredPending = computed(() => {
   )
 })
 
+const { pageNum: pendingNum, pageSize: pendingSize, pageData: pendingPage } = usePagedRows(filteredPending, [pendingKw])
+
 const enrichedRows = computed(() =>
   mes.plans.map((p) => enrichPlanRow(p, mes, scheduleMap.value, {
     orderContextMap: orderContextMap.value,
@@ -335,6 +338,10 @@ const sortedRows = computed(() => {
     return String(av ?? '').localeCompare(String(bv ?? ''), 'zh-CN') * dir
   })
   return rows
+})
+
+watch(() => sortedRows.value.length, count => {
+  page.current = Math.min(page.current, Math.max(1, Math.ceil(count / page.size)))
 })
 
 const pagedRows = computed(() => {
@@ -411,37 +418,74 @@ function onSortChange({ prop, order }) {
   sortState.value = { prop, order }
 }
 
-async function loadSchedules(plans = mes.plans, force = false) {
-  const map = force ? {} : { ...scheduleMap.value }
-  const pending = force
-    ? plans
-    : plans.filter((p) => map[p.id] === undefined || !map[p.id].length)
-  if (!pending.length) {
-    if (force) scheduleMap.value = map
-    return
-  }
-  await Promise.all(pending.map(async (plan) => {
-    try {
-      map[plan.id] = await postListPlanSchedules({ planId: plan.id, operator: operatorName.value })
-    } catch {
-      map[plan.id] = []
+// Keep the browser's network queue free for user actions. Cache successful
+// empty schedules too, and discard late responses after a snapshot change.
+let generation = 0
+let viewRequest = 0
+const running = new Map()
+async function fillMissing(ids, target, fetchOne, request) {
+  const version = generation
+  const pending = [...new Set(ids)].filter(id => id && target.value[id] === undefined)
+  const batch = {}
+  async function worker() {
+    while (pending.length && generation === version && (request == null || request === viewRequest)) {
+      const id = pending.shift()
+      const key = (target === scheduleMap ? 'schedule:' : 'order:') + id
+      if (!running.has(key)) {
+        const job = fetchOne(id).finally(() => {
+          if (running.get(key) === job) running.delete(key)
+        })
+        running.set(key, job)
+      }
+      try { batch[id] = await running.get(key) }
+      catch { /* Leave failures uncached so a refresh can retry. */ }
     }
-  }))
-  scheduleMap.value = map
+  }
+  await Promise.all(Array.from({length: Math.min(4, pending.length)}, worker))
+  if (version === generation && Object.keys(batch).length) {
+    target.value = { ...target.value, ...batch }
+  }
 }
 
-async function prefetchOrderContexts(orderIds = []) {
-  const ids = schedulableOrderIds([...new Set(orderIds)]).filter((id) => id && !orderContextMap.value[id])
-  if (!ids.length) return
-  await Promise.all(ids.map(async (id) => {
-    try {
-      const ctx = await fetchOrderPlanningContext(id, { silent: true })
-      orderContextMap.value = { ...orderContextMap.value, [id]: ctx }
-    } catch {
-      orderContextMap.value = { ...orderContextMap.value, [id]: { materialGaps: [] } }
-    }
-  }))
+function loadSchedules(ids, request) {
+  return fillMissing(ids, scheduleMap, planId =>
+    postListPlanSchedules({ planId, operator: operatorName.value }), request)
 }
+
+function prefetchOrderContexts(ids, request) {
+  return fillMissing(schedulableOrderIds(ids), orderContextMap,
+    id => fetchOrderPlanningContext(id, { silent: true }), request)
+}
+
+const visibleIds = computed(() => {
+  if (activeTab.value === 'pending') return pendingPage.value.map(o => o.id)
+  // Sorting by hours, the Gantt chart and capacity calculations require all schedules.
+  if (activeTab.value !== 'plans' || (sortState.value.prop === 'estimatedHours' && sortState.value.order)) {
+    return mes.plans.map(plan => plan.id)
+  }
+  return pagedRows.value.map(plan => plan.id)
+})
+
+async function loadTab() {
+  const request = ++viewRequest
+  const tab = activeTab.value
+  tableLoading.value = tab !== 'pending'
+  ganttLoading.value = tab === 'gantt'
+  try {
+    if (tab === 'pending') await prefetchOrderContexts(visibleIds.value, request)
+    else await loadSchedules(visibleIds.value, request)
+  } finally {
+    if (request === viewRequest) tableLoading.value = ganttLoading.value = false
+  }
+}
+
+watch(() => mes.plans, () => {
+  generation++
+  running.clear()
+  scheduleMap.value = {}
+  orderContextMap.value = {}
+}, { flush: 'sync' })
+watch([activeTab, () => JSON.stringify(visibleIds.value), () => mes.plans], loadTab, { immediate: true })
 
 async function validatePlanRow(row, { silent = true } = {}) {
   if (!row) return
@@ -467,9 +511,7 @@ async function refresh(force = false) {
   tableLoading.value = true
   try {
     await mes.hydrateForPage({ force: force === true })
-    await loadSchedules(mes.plans, true)
-    const orderIds = mes.pendingPlanOrders.map((o) => o.id)
-    await prefetchOrderContexts(orderIds)
+    await loadTab()
     if (selectedPlan.value && planDetailVisible.value) {
       const updated = enrichedRows.value.find((r) => r.id === selectedPlan.value.id)
       if (updated) {
@@ -482,9 +524,16 @@ async function refresh(force = false) {
   }
 }
 
-function exportExcel() {
+async function exportExcel() {
   if (!sortedRows.value.length) {
     ElMessage.warning('当前筛选结果为空')
+    return
+  }
+  const { exportPlanRows, formatPlanExportFilename } = await import('@/modules/planning/utils/planExcelExport')
+  const ids = filteredRows.value.map(plan => plan.id)
+  await loadSchedules(ids)
+  if (filteredRows.value.some(plan => scheduleMap.value[plan.id] === undefined)) {
+    ElMessage.warning('排程数据未加载完整，请刷新后重试')
     return
   }
   exportPlanRows(sortedRows.value, formatPlanExportFilename())
@@ -516,23 +565,6 @@ watch(
   },
   { immediate: true }
 )
-
-async function onTabChange(name) {
-  if (name === 'gantt' || name === 'capacity') {
-    ganttLoading.value = name === 'gantt'
-    tableLoading.value = name === 'capacity'
-    try {
-      await mes.hydrateForPage()
-      await loadSchedules(mes.plans)
-    } finally {
-      ganttLoading.value = false
-      tableLoading.value = false
-    }
-  }
-  if (name === 'pending') {
-    await prefetchOrderContexts(pendingOrders.value.map((o) => o.id))
-  }
-}
 
 async function loadPlanDetail(row) {
   if (!row || loadingDetailId === row.id) return
@@ -635,7 +667,7 @@ async function copyPlan(row) {
   try {
     await postCopyProductionPlan({ planId: row.id, operator: operatorName.value })
     ElMessage.success('已复制为新版本草稿')
-    await refresh()
+    await refresh(true)
   } catch {
     ElMessage.error('复制失败')
   }
@@ -650,14 +682,7 @@ watch(isFullscreen, (v) => {
 })
 
 onMounted(async () => {
-  tableLoading.value = true
-  try {
-    if (!mes.hydrated) await mes.hydrateForPage()
-    await loadSchedules(mes.plans, true)
-    await prefetchOrderContexts(mes.pendingPlanOrders.map((o) => o.id))
-  } catch { /* ignore */ } finally {
-    tableLoading.value = false
-  }
+  try { await mes.hydrateForPage() } catch { /* 请求错误由拦截器提示 */ }
   if (route.query.orderId) {
     const orderId = String(route.query.orderId)
     if (route.query.action === 'schedule') navigateToSmartScheduling(router, { orderId })
@@ -665,6 +690,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  generation++
+  viewRequest++
+  running.clear()
   document.body.classList.remove('mes-page-fs')
 })
 </script>

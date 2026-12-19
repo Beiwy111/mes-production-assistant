@@ -48,3 +48,56 @@ export async function loadChina() {
   }).catch(e => { geography = null; throw e })
   return geography
 }
+
+// Shared DataV province edges cancel, leaving the national outline in exactly
+// the same coordinate system as the province mesh (including Taiwan and Hainan).
+export function nationalRings(polygons) {
+  const edges = new Map(), adjacency = new Map()
+  const key = point => `${point[0].toFixed(5)},${point[1].toFixed(5)}`
+  for (const polygon of polygons) {
+    const ring = polygon[0]
+    for (let i = 1; i < ring.length; i++) {
+      const a = ring[i - 1], b = ring[i], ka = key(a), kb = key(b)
+      if (ka === kb) continue
+      const id = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
+      if (edges.has(id)) edges.get(id).count++
+      else edges.set(id, { a, b, ka, kb, count: 1, used: false })
+    }
+  }
+  for (const edge of edges.values()) {
+    if (edge.count !== 1) continue
+    for (const vertex of [edge.ka, edge.kb]) {
+      if (!adjacency.has(vertex)) adjacency.set(vertex, [])
+      adjacency.get(vertex).push(edge)
+    }
+  }
+  const rings = []
+  for (const first of edges.values()) {
+    if (first.count !== 1 || first.used) continue
+    first.used = true
+    const points = [first.a, first.b]
+    let current = first.kb
+    while (current !== first.ka) {
+      const edge = adjacency.get(current)?.find(item => !item.used)
+      if (!edge) break
+      edge.used = true
+      const forwards = edge.ka === current
+      points.push(forwards ? edge.b : edge.a)
+      current = forwards ? edge.kb : edge.ka
+    }
+    if (points.length >= 8) rings.push({ points, closed: current === first.ka })
+  }
+  return rings
+}
+
+// Keep both globe renderers aligned on the project's local boundary data.
+const outlines = new WeakMap()
+export function chinaOutline(china) {
+  if (!china) return []
+  if (!outlines.has(china)) {
+    const polygons = china.features.filter(f => f.geometry && f.properties?.name)
+      .flatMap(({geometry:g}) => g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates])
+    outlines.set(china, nationalRings(polygons))
+  }
+  return outlines.get(china)
+}

@@ -1,6 +1,7 @@
 package com.upc.computer.config;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
  * 启动时补齐 material 展示字段并确保成品 catalog ≥ 8 款
  */
 @Component
+@ConditionalOnProperty(name = "mes.catalog.seed.enabled", havingValue = "true", matchIfMissing = true)
 public class ProductCatalogSeedRunner {
 
     @Autowired

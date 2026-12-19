@@ -25,7 +25,7 @@
     </div>
 
     <div class="ruoyi-table-wrap">
-      <el-table :data="filtered" border stripe highlight-current-row size="small"
+      <el-table :data="pageData" border stripe highlight-current-row size="small"
         style="width:100%" v-loading="loading" @current-change="onSelect">
       <el-table-column prop="inspectionNo"      label="质检单号"   width="140" />
       <el-table-column prop="workOrderNo"       label="工单号"     width="140" show-overflow-tooltip />
@@ -69,6 +69,7 @@
       </el-table-column>
       <el-table-column prop="inspectedAt" label="检验时间" width="148" />
     </el-table>
+    <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="filtered.length" hide-on-single-page background layout="prev, pager, next" />
     </div>
 
     <el-dialog v-model="detailVisible" title="质检记录详情" width="680px" :close-on-click-modal="true">
@@ -151,6 +152,7 @@
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchInspectionViews, fetchInspectionDetail, fetchInspectionItems } from '@/modules/quality/api/quality'
@@ -256,6 +258,8 @@ watch(routeCategory, (val) => {
   selected.value = null
   load()
 })
+
+const { pageNum, pageSize, pageData } = usePagedRows(filtered, [keyword, filterResult, filterCategory], 20)
 </script>
 
 <style scoped>

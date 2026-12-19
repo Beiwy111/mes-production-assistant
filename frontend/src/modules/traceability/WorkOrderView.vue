@@ -21,7 +21,7 @@
     </div>
 
     <el-tabs v-model="activeTab" class="wo-tabs">
-      <el-tab-pane label="待生成工单" name="pendingPlan">
+      <el-tab-pane label="待生成工单" name="pendingPlan" lazy>
         <el-table :data="filteredPlans" border stripe size="small" highlight-current-row class="wo-table" style="width: 100%">
           <el-table-column prop="id" label="计划号" min-width="156" class-name="wo-table__nowrap" />
           <el-table-column prop="orderNo" label="订单号" min-width="210" class-name="wo-table__nowrap" />
@@ -37,7 +37,7 @@
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="待派工" name="pendingDispatch">
+      <el-tab-pane label="待派工" name="pendingDispatch" lazy>
         <el-table :data="filteredPendingDispatch" border stripe size="small" class="wo-table" style="width: 100%">
           <el-table-column prop="id" label="工单号" min-width="156" class-name="wo-table__nowrap" />
           <el-table-column prop="orderNo" label="订单号" min-width="210" class-name="wo-table__nowrap" />
@@ -55,7 +55,7 @@
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="执行中" name="executing">
+      <el-tab-pane label="执行中" name="executing" lazy>
         <el-table :data="filteredExecuting" border stripe size="small" class="wo-table" style="width: 100%">
           <el-table-column prop="id" label="工单号" min-width="156" class-name="wo-table__nowrap" />
           <el-table-column prop="orderNo" label="订单号" min-width="210" class-name="wo-table__nowrap" />
@@ -74,7 +74,7 @@
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="异常" name="abnormal">
+      <el-tab-pane label="异常" name="abnormal" lazy>
         <el-table :data="filteredAbnormal" border stripe size="small" class="wo-table" style="width: 100%">
           <el-table-column prop="id" label="工单号" min-width="156" class-name="wo-table__nowrap" />
           <el-table-column prop="orderNo" label="订单号" min-width="210" class-name="wo-table__nowrap" />

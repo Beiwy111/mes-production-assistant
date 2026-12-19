@@ -98,13 +98,11 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, watch } from 'vue'
 import { Download } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import BoardChart from '@/components/board/BoardChart.vue'
+const BoardChart = defineAsyncComponent(() => import('@/components/board/BoardChart.vue'))
 import { postRefreshQualityReport } from '@/api/mes'
-import { exportInspectionReportExcel } from '@/modules/quality/utils/qualityExcelExport'
-import { exportInspectionReportPdf } from '@/modules/quality/utils/qualityPdfExport'
 import { useUserStore } from '@/stores/user'
 import { exportSavedInspection } from '@/modules/quality/api/quality'
 
@@ -189,6 +187,7 @@ async function doExportExcel() {
       await exportSavedInspection(id)
       return
     }
+    const { exportInspectionReportExcel } = await import('@/modules/quality/utils/qualityExcelExport')
     exportInspectionReportExcel({
       detail: props.detail,
       items: props.items,
@@ -209,6 +208,7 @@ async function doExportPdf() {
   }
   pdfLoading.value = true
   try {
+    const { exportInspectionReportPdf } = await import('@/modules/quality/utils/qualityPdfExport')
     await exportInspectionReportPdf({
       detail: props.detail,
       items: props.items,

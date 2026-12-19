@@ -3,7 +3,7 @@ import { createRuntime, labelSprite } from './sceneRuntime'
 import { summarizeStages } from './commandCenterModel.mjs'
 
 export function createFactoryScene(host, data, onSelect, onError) {
-  const runtime=createRuntime(host,{cameraPosition:[20,23,28],target:[0,0,0],minDistance:17,maxDistance:60,onSelect,onError})
+  const runtime=createRuntime(host,{cameraPosition:[20,23,28],target:[0,0,0],minDistance:17,maxDistance:60,onSelect,onError,lightweight:data.lightweight})
   const {scene,controls}=runtime
   controls.maxPolarAngle=Math.PI*.47
   scene.add(new THREE.HemisphereLight(0xbfeafc,0x092532,3))
@@ -105,6 +105,6 @@ export function createFactoryScene(host, data, onSelect, onError) {
   const inbound=labelSprite('来料 / 备料区','#a9b6b5',2.6);inbound.position.set(-7,1.35,-5.35);plant.add(inbound)
   // Directional material transport is decorative, while product motion follows line activity.
   for(let i=0;i<12;i++)box(plant,-9.6+i*1.75,.035,.05,.55,.015,.025,'teal')
-  runtime.tick(t=>{movers.forEach(({pallet,offset})=>{pallet.position.x=((t*.16+offset)%1)*3.2-1.6})})
+  if (movers.length && !data.lightweight) runtime.tick(t=>{movers.forEach(({pallet,offset})=>{pallet.position.x=((t*.16+offset)%1)*3.2-1.6})})
   return runtime
 }

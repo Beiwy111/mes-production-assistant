@@ -53,7 +53,7 @@
 
       <div class="qc-order-grid">
         <div
-          v-for="row in orderList"
+          v-for="row in pageData"
           :key="row.inspectionId"
           class="qc-order-card"
           :class="{ 'is-selected': selected?.inspectionId === row.inspectionId }"
@@ -68,6 +68,7 @@
           <p v-if="row.workOrderNo" class="qc-order-card__meta">工单 {{ row.workOrderNo }}</p>
         </div>
       </div>
+      <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="orderList.length" hide-on-single-page background layout="prev, pager, next" />
       <el-empty v-if="!orderList.length" description="暂无待检单据，请刷新或登记来料检" />
 
       <div v-if="selected" class="qc-flow-page__footer">
@@ -220,6 +221,7 @@
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -227,7 +229,7 @@ import { useUserStore } from '@/stores/user'
 import { useMesStore } from '@/stores/mes'
 import { moduleStatusType } from '@/constants/moduleStatus'
 import {
-  fetchInspectionViews, fetchQualityKpi, fetchInspectionDetail,
+  fetchInspectionViews, fetchInspectionDetail,
   fetchInspectionItems, generateDefaultItems, saveInspectionItems,
   evaluateInspection, passInspection, failInspection, recheckPass, recheckFail,
   createIncomingInspection, updateInspectionSampling, exportSavedInspection
@@ -255,7 +257,6 @@ const mesStore = useMesStore()
 const flowStep = ref(0)
 const category = ref('')
 const list = ref([])
-const kpi = ref({})
 const selected = ref(null)
 const detail = ref(null)
 const items = ref([])
@@ -467,14 +468,18 @@ async function ensureMaterials() {
   } catch { /* ignore */ }
 }
 
+let loadSequence = 0
 async function loadData() {
+  const ticket = ++loadSequence
   loading.value = true
   try {
-    await ensureMaterials()
-    const [v, k] = await Promise.all([
-      fetchInspectionViews().catch(() => null),
-      fetchQualityKpi().catch(() => null)
-    ])
+    const v = await fetchInspectionViews().catch(() => null)
+    if (ticket !== loadSequence) return
+    const inspections = v?.data ?? v ?? []
+    if (category.value !== 'FINISHED_PRODUCT' || inspections.some(row => !row.materialName)) {
+      await ensureMaterials()
+    }
+    if (ticket !== loadSequence) return
     if (v) {
       const rows = v.data ?? v
       list.value = rows.map((r) => ({
@@ -482,9 +487,8 @@ async function loadData() {
         materialName: r.materialName || materialMap.value[r.materialId] || ''
       }))
     }
-    if (k) kpi.value = k.data ?? k
   } finally {
-    loading.value = false
+    if (ticket === loadSequence) loading.value = false
   }
 }
 
@@ -1007,11 +1011,11 @@ async function syncBeforeAiReport() {
 
 onMounted(async () => {
   window.addEventListener('mes:production-changed', loadData)
-  await loadData()
   if (routeCategory.value) {
     category.value = routeCategory.value
     flowStep.value = 1
   }
+  await loadData()
 })
 onUnmounted(() => window.removeEventListener('mes:production-changed', loadData))
 
@@ -1023,6 +1027,9 @@ watch(routeCategory, (val) => {
     loadData()
   }
 })
+
+const { pageNum, pageSize, pageData } = usePagedRows(orderList, [category, keyword], 12)
+watch([pageNum, keyword], () => { if (flowStep.value === 1) selected.value = null })
 </script>
 
 <style scoped>

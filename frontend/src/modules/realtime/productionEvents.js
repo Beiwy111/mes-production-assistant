@@ -15,7 +15,15 @@ export function startProductionEvents({ token, onChange, origin = window.locatio
       let event
       try { event = JSON.parse(data) } catch { return }
       if (event.type === 'ping') { socket.send(JSON.stringify({ type: 'pong' })); return }
-      if (event.type === 'ready') { attempts = 0; markPrimaryReads(); onChange(event); return }
+      if (event.type === 'ready') {
+        // Pages fetch their initial data on mount. Only a reconnect needs
+        // another snapshot to recover events missed during the outage.
+        const reconnecting = attempts > 0
+        attempts = 0
+        markPrimaryReads()
+        if (reconnecting) onChange(event)
+        return
+      }
       if (event.type !== 'business.changed' || typeof event.eventId !== 'string' || seen.has(event.eventId)) return
       seen.add(event.eventId)
       if (seen.size > 1024) seen.delete(seen.values().next().value)

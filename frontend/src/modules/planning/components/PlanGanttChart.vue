@@ -64,6 +64,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
+import { MES_CHART_THEME } from '@/styles/chartTheme'
 import { ganttPlanColor } from '@/modules/planning/utils/planMetrics'
 
 const STATUS_BORDER = {
@@ -554,7 +555,7 @@ function initChart() {
   if (!chartRef.value) return
   yZoomRange.value = calcInitialYZoom()
   chart?.dispose()
-  chart = echarts.init(chartRef.value, 'mes')
+  chart = echarts.init(chartRef.value, MES_CHART_THEME)
   render()
 }
 

@@ -19,7 +19,27 @@
 
 私有配置、初始化副本和验收证据在项目外。当前位置由忽略文件 `tmp/all-training-stage.txt` 指向。不要把 `stack.env`、助手 env、`stack-private.json`、SQL 备份加入 Git 或 Docker 构建上下文。
 
-已有环境的重新构建与启动，在项目根目录执行：
+### 只升级已有环境的业务节点
+
+在项目根目录执行。先备份并验证实训库，确认库存和流水已经导入。库存联查首次迁移会按现有库存建立期初基线，重复执行会保留原基线。升级期间暂停库存写入。
+
+```powershell
+$trainingStage = (Get-Content tmp/all-training-stage.txt).Trim()
+./tools/training/Build-TrainingStack.ps1 -Stage $trainingStage -Release 20261219-wh1
+python tools/training/migrate-stack.py --stage $trainingStage --business-only
+```
+
+构建和迁移均成功后，在该目录的私有 `stack.env` 中设置 `TRAINING_CORE_RELEASE=20261219-wh1`，版本号与构建参数一致。依次运行以下两条命令，确认 A 节点健康、库存异常联查可以打开后再更新 B。两个助手容器沿用原镜像，业务节点启动时跳过示例商品初始化。
+
+```powershell
+$dc = @('compose','--env-file',"$trainingStage/stack.env",'-p','mes-training-20261130','-f','backend/deploy/training/compose.yaml','--profile','apps')
+docker @dc up -d --no-deps --no-build --pull never --wait --wait-timeout 220 mes-a
+docker @dc up -d --no-deps --no-build --pull never --wait --wait-timeout 220 mes-b
+```
+
+### 启动完整环境
+
+在项目根目录执行，若已设置 `TRAINING_CORE_RELEASE`，构建时保持相同的 `-Release` 参数。
 
 ```powershell
 $trainingStage = (Get-Content tmp/all-training-stage.txt).Trim()

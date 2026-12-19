@@ -50,7 +50,7 @@
       </div>
 
       <div class="catalog-main">
-        <el-table :data="filteredRows" border stripe v-loading="loading" class="catalog-table">
+        <el-table :data="pageData" border stripe v-loading="loading" class="catalog-table">
           <el-table-column label="物料图片" width="100" align="center">
             <template #default="{ row }">
               <el-image
@@ -89,12 +89,14 @@
           </el-table-column>
           <el-table-column prop="updatedAt" label="更新时间" min-width="160" />
         </el-table>
+        <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="filteredRows.length" hide-on-single-page background layout="prev, pager, next" />
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { computed, reactive } from 'vue'
 import StatusBadge from '@/components/mes/StatusBadge.vue'
 import { MATERIAL_PLACEHOLDER, materialImageUrl } from '@/utils/materialImages'
@@ -149,6 +151,8 @@ const filteredRows = computed(() => {
 const totalQty = computed(() =>
   filteredRows.value.reduce((sum, row) => sum + Number(row.displayQty || 0), 0)
 )
+
+const { pageNum, pageSize, pageData } = usePagedRows(filteredRows, [() => props.keyword, () => props.categoryFilter], 20)
 </script>
 
 <style scoped>

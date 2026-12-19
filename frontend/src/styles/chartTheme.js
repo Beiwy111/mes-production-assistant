@@ -1,5 +1,3 @@
-import * as echarts from 'echarts'
-
 const FONT =
   'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif'
 
@@ -36,14 +34,6 @@ export const MES_CHART_THEME = {
     axisLabel: AXIS_TEXT,
     splitLine: GRID_LINE
   }
-}
-
-let registered = false
-
-export function registerMesChartTheme() {
-  if (registered) return
-  echarts.registerTheme('mes', MES_CHART_THEME)
-  registered = true
 }
 
 export function mergeChartOption(option = {}) {

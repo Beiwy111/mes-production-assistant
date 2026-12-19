@@ -50,16 +50,16 @@ const businessRoutes = [
   { path: 'production/process-setup', component: () => import('@/modules/production/views/ProcessSetupView.vue'), meta: { title: '工序设置', roleKey: 'planner' } },
   { path: 'production/process-guide', component: () => import('@/modules/production/views/ProcessGuideView.vue'), meta: { title: '工艺说明' } },
   { path: 'report/production-progress', component: () => import('@/views/report/ProductionProgressReportView.vue'), meta: { title: '生产制令单进度表', roleKey: 'operator' } },
-  { path: 'quality/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { title: '待检任务' } },
+  { path: 'quality/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { preloadSnapshot: false, title: '待检任务' } },
   { path: 'quality/defect', redirect: '/quality/material/defect' },
   { path: 'quality/reinspect', redirect: '/quality/material/reinspect' },
   { path: 'quality/records', redirect: '/quality/fp/records' },
   { path: 'quality/trace', redirect: '/quality/fp/trace' },
   { path: 'quality/print', redirect: '/quality/fp/print' },
-  { path: 'quality/material/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { title: '物料待检任务', category: 'RAW_MATERIAL' } },
+  { path: 'quality/material/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { preloadSnapshot: false, title: '物料待检任务', category: 'RAW_MATERIAL' } },
   { path: 'quality/material/defect', component: () => import('@/modules/quality/views/DefectView.vue'), meta: { title: '物料不合格品', category: 'RAW_MATERIAL' } },
   { path: 'quality/material/reinspect', component: () => import('@/modules/quality/views/ReinspectView.vue'), meta: { title: '物料复检处理', category: 'RAW_MATERIAL' } },
-  { path: 'quality/material/records', component: () => import('@/modules/quality/views/RecordsView.vue'), meta: { title: '物料质检记录', category: 'RAW_MATERIAL' } },
+  { path: 'quality/material/records', component: () => import('@/modules/quality/views/RecordsView.vue'), meta: { preloadSnapshot: false, title: '物料质检记录', category: 'RAW_MATERIAL' } },
   { path: 'quality/material/trace', component: () => import('@/modules/quality/views/TraceView.vue'), meta: { title: '物料质量追溯', category: 'RAW_MATERIAL' } },
   { path: 'quality/material/print', component: () => import('@/modules/quality/views/PrintView.vue'), meta: { title: '物料报表打印', category: 'RAW_MATERIAL' } },
   { path: 'quality/semi/inspection', redirect: '/quality/material/inspection' },
@@ -68,16 +68,16 @@ const businessRoutes = [
   { path: 'quality/semi/records', redirect: '/quality/material/records' },
   { path: 'quality/semi/trace', redirect: '/quality/material/trace' },
   { path: 'quality/semi/print', redirect: '/quality/material/print' },
-  { path: 'quality/fp/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { title: '成品待检任务', category: 'FINISHED_PRODUCT', mode: 'finished' } },
+  { path: 'quality/fp/inspection', component: () => import('@/modules/quality/views/InspectionView.vue'), meta: { preloadSnapshot: false, title: '成品待检任务', category: 'FINISHED_PRODUCT', mode: 'finished' } },
   { path: 'quality/fp/defect', component: () => import('@/modules/quality/views/DefectView.vue'), meta: { title: '成品不合格品', category: 'FINISHED_PRODUCT' } },
   { path: 'quality/fp/reinspect', component: () => import('@/modules/quality/views/ReinspectView.vue'), meta: { title: '成品复检处理', category: 'FINISHED_PRODUCT' } },
-  { path: 'quality/fp/records', component: () => import('@/modules/quality/views/RecordsView.vue'), meta: { title: '成品质检记录', category: 'FINISHED_PRODUCT' } },
+  { path: 'quality/fp/records', component: () => import('@/modules/quality/views/RecordsView.vue'), meta: { preloadSnapshot: false, title: '成品质检记录', category: 'FINISHED_PRODUCT' } },
   { path: 'quality/fp/trace', component: () => import('@/modules/quality/views/TraceView.vue'), meta: { title: '成品质量追溯', category: 'FINISHED_PRODUCT' } },
   { path: 'quality/fp/print', component: () => import('@/modules/quality/views/PrintView.vue'), meta: { title: '成品报表打印', category: 'FINISHED_PRODUCT' } },
-  { path: 'warehouse/inbound-hub', component: () => import('@/modules/warehouse/views/WarehouseInboundHub.vue'), meta: { title: '入库' } },
+  { path: 'warehouse/inbound-hub', component: () => import('@/modules/warehouse/views/WarehouseInboundHub.vue'), meta: { preloadSnapshot: false, title: '入库' } },
   { path: 'warehouse/workbench', component: () => import('@/modules/warehouse/views/WarehouseOpsWorkbench.vue'), meta: { title: '仓储管理工作台', roleKey: 'warehouse' } },
   { path: 'warehouse/outbound-hub', component: () => import('@/modules/warehouse/views/WarehouseOutboundHub.vue'), meta: { title: '出库' } },
-  { path: 'warehouse/capacity', component: () => import('@/modules/warehouse/views/InventoryView.vue'), meta: { title: '库存容量查询' } },
+  { path: 'warehouse/capacity', component: () => import('@/modules/warehouse/views/InventoryView.vue'), meta: { preloadSnapshot: false, title: '库存容量查询' } },
   { path: 'warehouse/location-map', component: () => import('@/modules/warehouse/views/LocationMapView.vue'), meta: { title: '库位图' } },
   { path: 'warehouse/inventory', redirect: '/warehouse/capacity' },
   { path: 'warehouse/inbound', redirect: (to) => ({ path: '/warehouse/inbound-hub', query: { tab: 'finished', ...to.query } }) },
@@ -161,7 +161,7 @@ router.beforeEach(async (to, from, next) => {
   if (!userStore.menus.length) {
     await userStore.loadMenus()
   }
-  if (MES_LIVE_MODE && to.path !== '/chat' && to.path !== '/assistant' && to.meta.layout !== 'screen') {
+  if (MES_LIVE_MODE && to.meta.preloadSnapshot !== false && to.path !== '/chat' && to.path !== '/assistant' && to.meta.layout !== 'screen') {
     useMesStore().hydrateForPage().catch(() => {})
   }
   if (MANAGER_ONLY_PATHS.has(to.path) && userStore.roleKey !== 'manager' && userStore.roleKey !== 'admin') {

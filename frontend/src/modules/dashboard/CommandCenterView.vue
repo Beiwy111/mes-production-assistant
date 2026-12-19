@@ -9,15 +9,15 @@
       </svg>
 
       <div class="cc-world-stage cc-hero" :class="{ 'cc-world-stage--inset': mode!=='globe' }">
-        <ChinaBusinessMap v-if="mode==='china'" :cities="cities" :selected-code="selectedCode" :origin="data?.origin" @select="handleSelection" />
-        <CommandScene v-else-if="data" ref="scene" :mode="mode" :paused="paused" :cities="cities" :workshops="workshops" :selected-code="selectedCode" :origin="data?.origin" @select="handleSelection" @fallback="setMode('china')" />
+        <ChinaBusinessMap v-if="mode==='china'" :lightweight="lightweight" :cities="cities" :selected-code="selectedCode" :origin="data?.origin" @select="handleSelection" />
+        <CommandScene v-else-if="data" ref="scene" :mode="mode" :lightweight="lightweight" :paused="paused" :cities="cities" :workshops="workshops" :selected-code="selectedCode" :origin="data?.origin" @select="handleSelection" @fallback="setMode('china')" @degrade="lightweight=true" />
         <div v-else class="cc-scene-loading"><span class="cc-orbit"/><p>{{ error?'等待连接业务数据库':'正在加载 MES 业务全景' }}</p></div>
       </div>
 
       <header class="cc-header">
         <img class="cc-header-art" src="/command-center/population-header.webp" alt="" />
         <div class="cc-header-controls">
-          <button v-if="mode==='globe'" :aria-label="paused?'继续地球动态效果':'暂停地球动态效果'" :aria-pressed="paused" @click="toggleMotion"><Play v-if="paused" :size="23"/><Pause v-else :size="23"/></button>
+          <button v-if="mode==='globe' && !lightweight" :aria-label="paused?'继续地球动态效果':'暂停地球动态效果'" :aria-pressed="paused" @click="toggleMotion"><Play v-if="paused" :size="23"/><Pause v-else :size="23"/></button>
           <button :aria-label="fullscreen?'退出大屏全屏':'全屏展示大屏'" @click="toggleFullscreen"><Minimize v-if="fullscreen" :size="23"/><Maximize v-else :size="23"/></button>
           <button :disabled="loading" aria-label="刷新大屏数据" @click="refresh"><RefreshCw :size="21" :class="{spinning:loading}"/></button>
         </div>
@@ -84,7 +84,11 @@
       <div v-if="selectedWorkshop" class="cc-selection"><button aria-label="关闭车间详情" @click="workshopSelection=null">×</button><strong>{{ selectedWorkshop.name }}</strong><span>{{ selectedWorkshop.status==='abnormal'?'异常':selectedWorkshop.isRunning?'生产中':'待机' }} · 设备 {{ selectedWorkshop.total }} 台</span><div>当前派工批次进度 {{ format(selectedWorkshop.completedQty) }} / {{ format(selectedWorkshop.plannedQty) }} 台</div><small>{{ selectedWorkshop.workOrderNo||'当前未关联工单' }}</small></div>
       <button class="cc-reset" aria-label="重置三维视角" @click="scene?.reset()"><span>复位</span></button>
       <nav class="cc-view-controls" aria-label="大屏视图"><button :class="{active:mode==='globe'}" @click="setMode('globe')"><Globe2 :size="18"/>全国业务分布</button><button :class="{active:mode==='china'}" @click="setMode('china')"><MapPin :size="18"/>中国地图</button><button :class="{active:mode==='factory'}" @click="setMode('factory')"><Factory :size="18"/>工厂产线全景</button></nav>
-      <div class="cc-map-note">{{ mode==='factory'?'工艺布局示意 · 老化 / 终检 / 包装区域为示意':data?.origin?'工厂至客户覆盖':'客户覆盖示意 · 非物流轨迹' }}<small>{{ selectedCity?`观察地区：${selectedCity.name}`:'拖动旋转 · 滚轮缩放 · 点击城市' }}</small></div>
+      <div class="cc-map-note">{{ mode==='factory'?'工艺布局示意 · 老化 / 终检 / 包装区域为示意':data?.origin?'工厂至客户覆盖':'客户覆盖示意 · 非物流轨迹' }}<small>{{ mode==='factory'?'拖动旋转 · 滚轮缩放 · 点击车间':selectedCity?`观察地区：${selectedCity.name}`:'拖动查看 · 滚轮缩放 · 点击城市' }}</small></div>
+      <div v-if="mode!=='china'" class="cc-render-mode">
+        <span v-if="graphics==='unavailable'" title="当前浏览器未提供 WebGL 2">轻量模式</span>
+        <button v-else @click="lightweight=!lightweight">{{ lightweight?'启用 3D':'切换轻量模式' }}</button>
+      </div>
       <div class="cc-data-status"><i :class="{'warning':error}"/>{{ error?'数据待同步':loading?'正在同步':'数据库业务记录' }}<span v-if="lastUpdated">{{ lastUpdated }}</span><span v-if="summary.trainingOrderCount">含 {{ summary.trainingOrderCount }} 条实训/演示订单</span></div>
       <div v-if="error" class="cc-alert" role="alert">{{ error }}<button @click="refresh">重新同步</button></div>
     </div>
@@ -103,6 +107,26 @@ import CommandChart from '@/modules/dashboard/components/CommandChart.vue'
 import { selectedOrders, summarizeStages, workshopSelectionDetails } from '@/modules/dashboard/scene/commandCenterModel.mjs'
 import { useCommandCenter } from '@/modules/dashboard/useCommandCenter'
 
+function graphicsProfile() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2', { powerPreference: 'high-performance' })
+    if (!gl) return 'unavailable'
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return /swiftshader|llvmpipe|software|basic render|softpipe/i.test(name) ? 'software' : 'hardware'
+  } catch { return 'unavailable' }
+}
+const graphics = graphicsProfile()
+const screen=ref(null),mode=ref('globe'),selectedCode=ref(''),workshopSelection=ref(null),fullscreen=ref(false)
+// Software WebGL can draw the throttled globe. Keep the much denser factory
+// on its low-cost path by default, with a separate switch for each view.
+const renderModes = ref({ globe: graphics === 'unavailable', factory: graphics !== 'hardware', china: graphics !== 'hardware' })
+const lightweight = computed({
+  get: () => renderModes.value[mode.value],
+  set: value => { renderModes.value[mode.value] = value }
+})
+
 const {data,loading,error,lastUpdated,now,refresh}=useCommandCenter()
 const handoffMetrics = [
   { key: 'dispatched', label: '今日派工', unit: '单' },
@@ -112,7 +136,6 @@ const handoffMetrics = [
 ]
 const artboard=ref(null),scene=ref(null),artboardScale=ref(1),paused=ref(false)
 let resizeObserver
-const screen=ref(null),mode=ref('globe'),selectedCode=ref(''),workshopSelection=ref(null),fullscreen=ref(false)
 const summary=computed(()=>data.value?.summary || {})
 const cities=computed(()=>data.value?.cities || [])
 const workshops=computed(()=>data.value?.production?.productionOverview?.workshops || [])

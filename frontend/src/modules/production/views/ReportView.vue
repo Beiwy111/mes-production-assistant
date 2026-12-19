@@ -63,7 +63,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useMesStore } from '@/stores/mes'
@@ -74,7 +74,7 @@ import {
   stationById,
   dispatchMatchesStage
 } from '@/config/operatorProcessStations'
-import OperatorProcessWorkbench from '@/modules/production/components/OperatorProcessWorkbench.vue'
+const OperatorProcessWorkbench = defineAsyncComponent(() => import('@/modules/production/components/OperatorProcessWorkbench.vue'))
 
 const route = useRoute()
 const router = useRouter()

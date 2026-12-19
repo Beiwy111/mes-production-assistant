@@ -32,7 +32,7 @@
     </div>
 
     <div class="ruoyi-table-wrap">
-      <el-table :data="todos" highlight-current-row @row-click="goTodo">
+      <el-table :data="pageData" highlight-current-row @row-click="goTodo">
         <el-table-column prop="type" label="类型" width="90" align="center" />
         <el-table-column prop="title" label="待办内容" min-width="220" show-overflow-tooltip />
         <el-table-column prop="ref" label="单号" width="150" show-overflow-tooltip />
@@ -42,11 +42,13 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="todos.length" hide-on-single-page background layout="prev, pager, next" />
     </div>
   </div>
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
@@ -75,4 +77,6 @@ const todos = computed(() => {
 function goTodo(row) {
   if (row.path) router.push(row.path)
 }
+
+const { pageNum, pageSize, pageData } = usePagedRows(todos, [() => props.roleKey], 20)
 </script>

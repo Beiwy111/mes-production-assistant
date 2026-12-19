@@ -1,5 +1,5 @@
 <template>
-  <MesPageShell toolbar-title="我的派工" :status-options="DISPATCH_STATUS" :detail-rows="rows">
+  <MesPageShell v-model:model-keyword="keyword" v-model:model-status="statusFilter" toolbar-title="我的派工" search-placeholder="派工单 / 工单 / 车间 / 工序" :status-options="DISPATCH_STATUS" :detail-rows="rows">
     <template #table>
       <div v-if="binding" class="dispatch-context">
         <span class="dispatch-context__tag">固定车间</span>
@@ -26,7 +26,7 @@
         style="margin-bottom: 12px"
       />
 
-      <el-table v-if="myList.length" :data="myList" highlight-current-row class="mes-table-light" @current-change="onRowClick">
+      <el-table v-if="myList.length" :data="pageData" highlight-current-row class="mes-table-light" @current-change="onRowClick">
         <el-table-column prop="id" label="派工单" width="148" show-overflow-tooltip />
         <el-table-column prop="workOrderNo" label="工单" width="148" show-overflow-tooltip />
         <el-table-column prop="workshopName" label="车间" min-width="120" show-overflow-tooltip />
@@ -49,6 +49,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="filtered.length" hide-on-single-page background layout="prev, pager, next" />
     </template>
     <template #detail-actions>
       <el-button v-if="selected?.status === '已分配'" type="primary" size="small" @click="accept">接收派工</el-button>
@@ -122,6 +123,7 @@
 </template>
 
 <script setup>
+import { usePagedRows } from '@/composables/useRuoyiTable'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ProductionTimePanel from '@/modules/production/components/ProductionTimePanel.vue'
@@ -146,7 +148,7 @@ function openReport(row) {
   router.push({path:reportPath.value,query:{stage:station?.id,dispatch:row.id}})
 }
 const myList = computed(() => mes.myDispatches(operatorUsername.value))
-const { selected, onRowClick } = useMesFilter(myList, ['id'])
+const { selected, onRowClick, filtered, keyword, statusFilter } = useMesFilter(myList, ['id', 'workOrderNo', 'workshopName', 'processStep'])
 const rows = computed(() => detailRows(selected.value, [
   { key: 'workOrderNo', label: '工单' },
   { key: 'workshopName', label: '车间' },
@@ -287,6 +289,8 @@ async function startAfterPick() {
   pickVisible.value = false
   await start()
 }
+
+const { pageNum, pageSize, pageData } = usePagedRows(filtered, [keyword, statusFilter], 10)
 </script>
 
 <style scoped>

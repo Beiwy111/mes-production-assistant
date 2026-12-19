@@ -5,7 +5,7 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted, shallowRef } from 'vue'
 import * as echarts from 'echarts'
-import { mergeChartOption } from '@/styles/chartTheme'
+import { mergeChartOption, MES_CHART_THEME } from '@/styles/chartTheme'
 
 const props = defineProps({
   option: { type: Object, required: true }
@@ -20,7 +20,7 @@ let observer = null
 function render() {
   if (!chartRef.value) return
   if (!chart.value) {
-    chart.value = echarts.init(chartRef.value, 'mes', { renderer: 'canvas' })
+    chart.value = echarts.init(chartRef.value, MES_CHART_THEME, { renderer: 'canvas' })
     chart.value.on('click', (params) => emit('chart-click', params))
   }
   chart.value.setOption(mergeChartOption(props.option), { notMerge: true })

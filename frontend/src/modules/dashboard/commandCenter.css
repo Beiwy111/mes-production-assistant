@@ -10,6 +10,8 @@
 .cc-background-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 .cc-world-stage{position:absolute;inset:0;z-index:1}
 .cc-world-stage--inset{left:1050px;top:135px;width:1110px;height:1065px}
+.cc-render-mode{position:absolute;right:68px;top:154px;z-index:5;font-size:16px;color:#abd6de;background:#0b1b29cc;border:1px solid #386374;border-radius:4px}
+.cc-render-mode>*{display:block;padding:9px 18px}
 .cc-header{position:absolute;top:0;left:0;width:100%;height:124px;z-index:15;overflow:hidden;isolation:isolate}
 .cc-header-art{position:absolute;left:0;top:-189.89px;width:100%;height:505.65px;pointer-events:none;z-index:-1;object-fit:fill}
 #app .command-center .cc-masthead{position:absolute;left:50%;top:13px;transform:translateX(-50%);width:830px;font:700 40px/66px var(--cc-font-ui);letter-spacing:7px;text-align:center;text-shadow:0 1px 0 #04111f,0 0 16px #97d8f73d;color:#ecf8ff!important;white-space:nowrap}

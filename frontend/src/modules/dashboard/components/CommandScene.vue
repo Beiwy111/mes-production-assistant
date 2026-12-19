@@ -7,26 +7,48 @@
 
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { createGlobeScene } from '../scene/globeScene'
-import { createFactoryScene } from '../scene/factoryScene'
+import { createCanvasGlobe } from '../scene/canvasGlobe'
 import { loadChina, sceneKey } from '../scene/commandCenterModel.mjs'
-const props=defineProps({mode:String,paused:Boolean,cities:{type:Array,default:()=>[]},workshops:{type:Array,default:()=>[]},selectedCode:String,origin:Object})
-const emit=defineEmits(['select','fallback'])
+const props=defineProps({mode:String,paused:Boolean,lightweight:Boolean,cities:{type:Array,default:()=>[]},workshops:{type:Array,default:()=>[]},selectedCode:String,origin:Object})
+const emit=defineEmits(['select','fallback','degrade'])
 const host=ref(null),error=ref('')
 let runtime=null,generation=0
 async function render() {
+  if (props.lightweight && props.mode==='globe' && runtime?.update) {
+    runtime.update(props)
+    return
+  }
   const token=++generation
   runtime?.dispose();runtime=null;error.value=''
+  const { mode, lightweight } = props
+  function failed(message) {
+    if (token!==generation) return
+    if (!lightweight) emit('degrade')
+    else error.value=message
+  }
   try {
-    const china=props.mode==='globe'?await loadChina():null
+    let builder=createCanvasGlobe, china
+    if (mode==='factory') {
+      builder=(await import('../scene/factoryScene')).createFactoryScene
+    } else if (!lightweight) {
+      const [module,geo]=await Promise.all([import('../scene/globeScene'),loadChina()])
+      builder=module.createGlobeScene
+      china=geo
+    } else {
+      china=await loadChina().catch(() => null)
+    }
     if(token!==generation || !host.value)return
-    const builder=props.mode==='factory'?createFactoryScene:createGlobeScene
-    runtime=builder(host.value,{china,cities:props.cities,workshops:props.workshops,selectedCode:props.selectedCode,origin:props.origin},selection=>emit('select',selection),message=>{error.value=message})
+    runtime=builder(host.value,{china,lightweight,cities:props.cities,workshops:props.workshops,selectedCode:props.selectedCode,origin:props.origin},selection=>emit('select',selection),failed)
     runtime.setPaused?.(props.paused)
-  } catch(e) {if(token===generation)error.value='当前设备暂时无法显示三维场景，仍可查看中国业务地图。'}
+  } catch(e) {
+    if(token!==generation)return
+    console.warn('大屏场景加载失败',mode,e)
+    host.value?.replaceChildren()
+    failed('场景加载失败，仍可查看中国业务地图。')
+  }
 }
 onMounted(render)
-watch(() => sceneKey(props), render)
+watch([() => sceneKey(props), () => props.lightweight], render)
 watch(()=>props.paused,value=>runtime?.setPaused?.(value))
 defineExpose({reset:()=>runtime?.reset()})
 onBeforeUnmount(()=>{generation++;runtime?.dispose()})

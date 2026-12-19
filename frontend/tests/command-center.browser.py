@@ -57,7 +57,8 @@ with sync_playwright() as p:
         page.screenshot(path=str(OUT/'acceptance-failure.png'))
         print({'url':page.url,'body':page.locator('body').inner_text()[:500],'pageErrors':report['pageErrors']},flush=True)
         raise
-    page.wait_for_selector('.command-scene__canvas canvas')
+    # The globe defaults to WebGL even with a software renderer.
+    page.wait_for_selector('.command-scene__canvas canvas[data-renderer="webgl"]')
     page.wait_for_timeout(1800)
     assert int(page.locator('.command-scene__canvas').get_attribute('data-business-city-count'))==len(data['cities'])
     assert int(page.locator('.command-scene__canvas').get_attribute('data-business-connection-count'))==len(data['cities'])-1
@@ -139,8 +140,24 @@ with sync_playwright() as p:
     report['checks'].append('empty database shows explicit zero and empty states')
     fallback=context.new_page();fallback.add_init_script("const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){if(type==='webgl'||type==='webgl2'||type==='experimental-webgl')return null;return original.call(this,type,...args)}")
     fallback.goto('http://127.0.0.1:5173/production/command-center',wait_until='domcontentloaded')
-    fallback.wait_for_selector('.command-scene__error');fallback.get_by_role('button',name='切换中国地图',exact=True).click();fallback.wait_for_selector('.business-map canvas')
-    report['checks'].append('WebGL unavailable still permits China map')
+    fallback.on('pageerror',lambda e:report['pageErrors'].append(str(e)))
+    for view in ['全国业务分布','工厂产线全景']:
+        fallback.get_by_role('button',name=view,exact=True).click()
+        fallback.wait_for_function("""() => {
+          const canvas=document.querySelector('.command-scene__canvas canvas')
+          const ctx=canvas?.getContext('2d')
+          if (!ctx) return false
+          const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data
+          let painted=0
+          for(let i=3;i<pixels.length;i+=400) if(pixels[i]) painted++
+          return painted > pixels.length/4000
+        }""")
+        assert fallback.locator('.cc-hero canvas').count()==1
+    fallback.locator('.cc-stage').first.click()
+    assert fallback.locator('.cc-selection').is_visible()
+    fallback.get_by_role('button',name='中国地图',exact=True).click()
+    fallback.wait_for_selector('.business-map canvas')
+    report['checks'].append('without WebGL the globe, factory, stage selection and China map remain available')
     fallback.close();browser.close()
 assert not report['pageErrors'],report['pageErrors']
 report['passed']=True

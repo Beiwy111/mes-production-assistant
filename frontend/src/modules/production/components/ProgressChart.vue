@@ -20,7 +20,7 @@
 import { ref, watch, onMounted, onUnmounted, shallowRef } from 'vue'
 import { Loading, WarningFilled, Document } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
-import { mergeChartOption } from '@/styles/chartTheme'
+import { mergeChartOption, MES_CHART_THEME } from '@/styles/chartTheme'
 
 const props = defineProps({
   option: { type: Object, required: true },
@@ -37,7 +37,7 @@ let observer = null
 function render() {
   if (!chartRef.value || props.loading || props.error || props.empty) return
   if (!chart.value) {
-    chart.value = echarts.init(chartRef.value, 'mes', { renderer: 'canvas' })
+    chart.value = echarts.init(chartRef.value, MES_CHART_THEME, { renderer: 'canvas' })
   }
   chart.value.setOption(mergeChartOption(props.option), {
     notMerge: false,

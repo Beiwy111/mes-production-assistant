@@ -348,7 +348,6 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { detectAppearance, generateVisionReport } from '@/modules/quality/api/quality'
-import { exportVisionReportPdf } from '@/modules/quality/utils/visionReportPdfExport'
 import { compressImageForYolo, mapWithConcurrency } from '@/utils/visionImage'
 import { originalImageNotice } from '@/api/visionEvidence'
 
@@ -741,6 +740,7 @@ async function exportPdf() {
         summary: it.result.summary || '',
         resultImage: it.result.resultImage || ''
       }))
+    const { exportVisionReportPdf } = await import('@/modules/quality/utils/visionReportPdfExport')
     await exportVisionReportPdf({
       context: displayContext.value,
       stats: {

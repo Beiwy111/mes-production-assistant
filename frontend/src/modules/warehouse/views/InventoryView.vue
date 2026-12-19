@@ -1,7 +1,7 @@
 <template>
   <div class="inventory-page">
     <el-tabs v-model="activeTab" class="inventory-tabs">
-      <el-tab-pane label="成品库" name="finished">
+      <el-tab-pane label="成品库" name="finished" lazy>
         <CatalogSection
           title="成品库"
           warehouse-label="成品仓 FG-WH"
@@ -13,7 +13,7 @@
         />
       </el-tab-pane>
 
-      <el-tab-pane label="原材料库" name="raw">
+      <el-tab-pane label="原材料库" name="raw" lazy>
         <CatalogSection
           title="原材料库"
           warehouse-label="原材料仓"
@@ -25,7 +25,7 @@
         />
       </el-tab-pane>
 
-      <el-tab-pane label="出入库记录" name="flow">
+      <el-tab-pane label="出入库记录" name="flow" lazy>
         <div class="catalog-shell">
           <div class="catalog-toolbar">
             <div class="catalog-toolbar__left">
@@ -47,7 +47,7 @@
           </div>
           <div class="catalog-main catalog-main--full pi-table-wrap--compact">
             <el-table
-              :data="filteredFlows"
+              :data="pageData"
               border
               stripe
               style="width:100%"
@@ -76,6 +76,7 @@
                 <template #default="{ row }">{{ formatCompactDateTime(row.createdAt) }}</template>
               </el-table-column>
             </el-table>
+            <el-pagination v-model:current-page="pageNum" :page-size="pageSize" :total="filteredFlows.length" hide-on-single-page background layout="prev, pager, next" />
           </div>
         </div>
       </el-tab-pane>
@@ -87,7 +88,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { usePagedRows } from '@/composables/useRuoyiTable'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import CatalogSection from '../components/InventoryCatalogSection.vue'
 import InventoryReconciliation from '../components/InventoryReconciliation.vue'
@@ -127,22 +129,27 @@ const filteredFlows = computed(() => {
   }).sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)))
 })
 
+// Catalog, posting ledger and operations come from independent sources.
+const source = computed(() => activeTab.value === 'flow' ? flowSource.value
+  : activeTab.value === 'reconcile' ? null : 'catalog')
+let sequence = 0
 async function loadData() {
-  loading.value = true
+  const ticket = ++sequence
+  loading.value = !!source.value
   try {
-    const [catalog, transactions] = await Promise.all([
-      fetchWarehouseCatalog(),
-      fetchWarehouseTransactions(),
-      mes.hydrateForPage()
-    ])
-    catalogRows.value = catalog || []
-    transactionRows.value = transactions || []
+    if (source.value === 'catalog') {
+      const catalog = await fetchWarehouseCatalog()
+      if (ticket === sequence) catalogRows.value = catalog || []
+    } else if (source.value === 'ledger') {
+      const transactions = await fetchWarehouseTransactions()
+      if (ticket === sequence) transactionRows.value = transactions || []
+    } else if (source.value === 'operations') {
+      await mes.hydrateFromApi({ force: true })
+    }
   } finally {
-    loading.value = false
+    if (ticket === sequence) loading.value = false
   }
 }
-
-onMounted(loadData)
 
 watch(
   () => route.query.tab,
@@ -153,6 +160,9 @@ watch(
   },
   { immediate: true }
 )
+watch(source, loadData, { immediate: true })
+
+const { pageNum, pageSize, pageData } = usePagedRows(filteredFlows, [flowKeyword, flowDirection, flowSource], 20)
 </script>
 
 <style scoped>

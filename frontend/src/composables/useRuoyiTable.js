@@ -1,4 +1,14 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+
+// Apply filters and sorting before slicing. Totals and exports still use all matches.
+export function usePagedRows(rows, filters = [], size = 20) {
+  const { pageNum, pageSize, pageData, handleSearch } = useRuoyiTable(rows, { pageSize: size })
+  watch([...filters, pageSize], handleSearch)
+  watch(() => rows.value.length, count => {
+    pageNum.value = Math.min(pageNum.value, Math.max(1, Math.ceil(count / pageSize.value)))
+  })
+  return { pageNum, pageSize, pageData }
+}
 
 export function useRuoyiTable(sourceList, options = {}) {
   const { pageSize: defaultPageSize = 10, filterFn } = options

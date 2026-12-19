@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { createCanvasFactory } from './canvasFactory'
 
 export function labelSprite(text, color = '#b9dde8', width = 2.2) {
   const canvas = document.createElement('canvas')
@@ -16,11 +17,13 @@ export function labelSprite(text, color = '#b9dde8', width = 2.2) {
   return sprite
 }
 
-export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDistance = 5, maxDistance = 18, onSelect, onError }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
-  renderer.setClearColor(0x000000, 0)
-  renderer.outputColorSpace = THREE.SRGBColorSpace
+export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDistance = 5, maxDistance = 18, onSelect, onError, lightweight }) {
+  const renderer = lightweight ? createCanvasFactory() : new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
+  if (!lightweight) {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    renderer.setClearColor(0x000000, 0)
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+  }
   renderer.domElement.style.width = '100%'
   renderer.domElement.style.height = '100%'
   host.appendChild(renderer.domElement)
@@ -28,7 +31,7 @@ export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDis
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 150)
   camera.position.fromArray(cameraPosition)
   const controls = new OrbitControls(camera, renderer.domElement)
-  controls.target.fromArray(target); controls.enableDamping = true
+  controls.target.fromArray(target); controls.enableDamping = !lightweight
   controls.minDistance = minDistance; controls.maxDistance = maxDistance; controls.enablePan = false
   controls.update()
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2()
@@ -45,6 +48,12 @@ export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDis
     if (hit?.object.userData.selection) onSelect?.(hit.object.userData.selection)
     down = null
   }
+  function invalidate() {
+    if (!frame && !disposed && inView && !document.hidden) frame = requestAnimationFrame(draw)
+  }
+  controls.addEventListener('change', invalidate)
+  document.addEventListener('visibilitychange', invalidate)
+  reduced.addEventListener('change', invalidate)
   function contextLost(e) { e.preventDefault(); onError?.('3D 渲染已中断，请切换视图或重试') }
   renderer.domElement.addEventListener('pointerdown', pointerDown)
   renderer.domElement.addEventListener('pointerup', pointerUp)
@@ -55,28 +64,32 @@ export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDis
     const width = host.clientWidth, height = host.clientHeight
     if (width < 1 || height < 1) return
     renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix()
+    invalidate()
   })
   resize.observe(host)
-  const intersection = new IntersectionObserver(entries => { inView = entries[0].isIntersecting })
+  const intersection = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; invalidate() })
   intersection.observe(host)
   function draw(now) {
-    if (disposed) return
-    frame = requestAnimationFrame(draw)
+    frame = 0
+    if (disposed || document.hidden || !inView) return
     const delta = last ? Math.min((now - last) / 1000, 0.08) : 0
     last = now
-    if (document.hidden || !inView) return
     if (!reduced.matches) elapsed += delta
     controls.update()
     ticks.forEach(tick => tick(elapsed, delta, reduced.matches))
     renderer.render(scene, camera)
+    if (ticks.length && !reduced.matches) invalidate()
   }
-  frame = requestAnimationFrame(draw)
+  invalidate()
   return {
     scene, camera, renderer, controls,
     tick(fn) { ticks.push(fn) },
     reset() { camera.position.fromArray(cameraPosition); controls.target.fromArray(target); controls.update() },
     dispose() {
       disposed = true; cancelAnimationFrame(frame); resize.disconnect(); intersection.disconnect(); controls.dispose()
+      controls.removeEventListener('change', invalidate)
+      document.removeEventListener('visibilitychange', invalidate)
+      reduced.removeEventListener('change', invalidate)
       renderer.domElement.removeEventListener('pointerdown', pointerDown)
       renderer.domElement.removeEventListener('pointerup', pointerUp)
       renderer.domElement.removeEventListener('webglcontextlost', contextLost)
@@ -90,7 +103,7 @@ export function createRuntime(host, { cameraPosition, target = [0, 0, 0], minDis
         }
       })
       geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose())
-      ticks = []; renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove()
+      ticks = []; renderer.dispose?.(); renderer.forceContextLoss?.(); renderer.domElement.remove()
     },
   }
 }

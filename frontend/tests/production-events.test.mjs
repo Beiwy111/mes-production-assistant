@@ -1,6 +1,29 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { startProductionEvents } from '../src/modules/realtime/productionEvents.js'
+test('initial ready leaves the first page load alone, reconnect refreshes missed changes once', () => {
+  let socket, reconnect
+  class Socket {
+    constructor() { socket = this }
+    close() { this.onclose?.() }
+  }
+  const changes = []
+  const stop = startProductionEvents({
+    token: 'local', origin: 'http://localhost', WebSocketClass: Socket,
+    onChange: event => changes.push(event.type),
+    schedule: fn => { reconnect = fn }
+  })
+  const ready = () => socket.onmessage({ data: '{"type":"ready"}' })
+  ready()
+  assert.deepEqual(changes, [])
+  socket.onmessage({ data: '{"type":"business.changed","eventId":"one"}' })
+  socket.close()
+  reconnect()
+  ready()
+  ready()
+  assert.deepEqual(changes, ['business.changed', 'ready'])
+  stop()
+})
 test('authentication stays out of URLs, duplicate messages refresh once and logout cancels reconnect', () => {
   const sockets = [], jobs = new Map(); let next = 0; const changes = []
   class Socket { constructor(url) { this.url=url; this.sent=[]; sockets.push(this) } send(value) { this.sent.push(JSON.parse(value)) } close() { this.onclose?.() } }

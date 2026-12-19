@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { buildConnections } from './commandCenterModel.mjs'
+import { buildConnections, chinaOutline } from './commandCenterModel.mjs'
 import { BusinessFlightCurve, flightCycle, flightProgress, flightTailSample, FLIGHT_STYLE } from './flightMotion.mjs'
 
 // Orthographic composition and terrain shaders adapted from three-screen-lab (MIT).
@@ -59,47 +59,6 @@ function provinceGeometry(polygon) {
   side.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   side.computeVertexNormals()
   return { top, side }
-}
-
-// Shared DataV province edges cancel, leaving the national outline in exactly
-// the same coordinate system as the province mesh (including Taiwan and Hainan).
-function nationalRings(polygons) {
-  const edges = new Map(), adjacency = new Map()
-  const key = point => `${point[0].toFixed(5)},${point[1].toFixed(5)}`
-  for (const polygon of polygons) {
-    const ring = polygon[0]
-    for (let i = 1; i < ring.length; i++) {
-      const a = ring[i - 1], b = ring[i], ka = key(a), kb = key(b)
-      if (ka === kb) continue
-      const id = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
-      if (edges.has(id)) edges.get(id).count++
-      else edges.set(id, { a, b, ka, kb, count: 1, used: false })
-    }
-  }
-  for (const edge of edges.values()) {
-    if (edge.count !== 1) continue
-    for (const vertex of [edge.ka, edge.kb]) {
-      if (!adjacency.has(vertex)) adjacency.set(vertex, [])
-      adjacency.get(vertex).push(edge)
-    }
-  }
-  const rings = []
-  for (const first of edges.values()) {
-    if (first.count !== 1 || first.used) continue
-    first.used = true
-    const points = [first.a, first.b]
-    let current = first.kb
-    while (current !== first.ka) {
-      const edge = adjacency.get(current)?.find(item => !item.used)
-      if (!edge) break
-      edge.used = true
-      const forwards = edge.ka === current
-      points.push(forwards ? edge.b : edge.a)
-      current = forwards ? edge.kb : edge.ka
-    }
-    if (points.length >= 8) rings.push({ points, closed: current === first.ka })
-  }
-  return rings
 }
 
 export function createGlobeScene(host, data, onSelect, onError) {
@@ -228,7 +187,6 @@ export function createGlobeScene(host, data, onSelect, onError) {
   })
   const sideMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: .95 })
   const borderMaterial = new THREE.LineBasicMaterial({ color: 0xc5e6ff, transparent: true, opacity: .42, depthWrite: false })
-  const polygons = []
   for (const feature of data.china?.features || []) {
     if (!feature.geometry || !feature.properties?.name) continue
     const featurePolygons = feature.geometry.type === 'MultiPolygon' ? feature.geometry.coordinates : [feature.geometry.coordinates]
@@ -236,24 +194,24 @@ export function createGlobeScene(host, data, onSelect, onError) {
       if (!polygon[0]?.some(point => point[1] > 17.5)) continue
       const made = provinceGeometry(polygon)
       if (!made) continue
-      polygons.push(polygon)
       country.add(new THREE.Mesh(made.side, sideMaterial), new THREE.Mesh(made.top, countryMaterial))
       country.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(polygon[0].map(point => geo(point[0], point[1], MAP_R + 1.3))), borderMaterial))
     }
   }
-  const edgeMaterial = new THREE.MeshBasicMaterial({ color: 0xe0f2ff, transparent: true, opacity: .86 })
-  const auraMaterial = new THREE.MeshBasicMaterial({ color: 0x92d0ff, transparent: true, opacity: .12, depthWrite: false, blending: THREE.AdditiveBlending })
-  for (const { points, closed } of nationalRings(polygons)) {
+  const goldLine = new THREE.LineBasicMaterial({ color: 0xffcd38 })
+  const edgeMaterial = new THREE.MeshBasicMaterial({ color: 0xffcd38, transparent: true, opacity: 1 })
+  const auraMaterial = new THREE.MeshBasicMaterial({ color: 0xffac16, transparent: true, opacity: .34, depthWrite: false, blending: THREE.AdditiveBlending })
+  for (const { points, closed } of chinaOutline(data.china)) {
     if (closed && Math.abs(THREE.ShapeUtils.area(openRing(points))) < .14) continue
     const vertices = (closed ? points.slice(0, -1) : points).filter((_, i) => i % 2 === 0).map(point => geo(point[0], point[1], MAP_R + 2))
     if (vertices.length < 3) continue
     if (software) {
       if (closed) vertices.push(vertices[0])
-      country.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(vertices), borderMaterial))
+      country.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(vertices), goldLine))
       continue
     }
     const curve = new THREE.CatmullRomCurve3(vertices, closed, 'centripetal', .1)
-    country.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(1800, vertices.length * 2), 1.05, 4, closed), edgeMaterial))
+    country.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(1800, vertices.length * 2), 1.7, 4, closed), edgeMaterial))
     country.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(1200, vertices.length), 3.2, 4, closed), auraMaterial))
   }
 
