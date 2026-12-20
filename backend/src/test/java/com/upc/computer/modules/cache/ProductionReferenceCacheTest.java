@@ -53,4 +53,27 @@ class ProductionReferenceCacheTest {
         revisions.mutate(()->{db.update("UPDATE reference_source SET label='new'");try(var preview=ReferenceReadContext.open(true)){observed.set(read("planner:a"));}return null;});
         assertThat(observed.get()).isEqualTo(Map.of("label","new"));
     }
+
+    @Test void lookupReportsPerQueryAndCrossNodeHitsWithVersionAndScopeIsolation() {
+        var otherNode = new ProductionReferenceCache(revisions, backend, json);
+        var type = json.getTypeFactory().constructCollectionType(ArrayList.class, String.class);
+        Supplier<List<String>> load = () -> { loads.incrementAndGet(); return List.of("R-01"); };
+        var first = cache.lookup("1:PLANNER", "code=R", type, load);
+        var hit = otherNode.lookup("1:PLANNER", "code=R", type, load);
+        assertThat(first.outcome()).isEqualTo(ProductionReferenceCache.Outcome.MISS);
+        assertThat(hit.outcome()).isEqualTo(ProductionReferenceCache.Outcome.HIT);
+        assertThat(hit.keyId()).isEqualTo(first.keyId());
+        assertThat(hit.value()).isEqualTo(first.value());
+        assertThat(loads).hasValue(1);
+        assertThat(cache.lookup("1:PLANNER", "name=R", type, load).keyId()).isNotEqualTo(first.keyId());
+        assertThat(cache.lookup("2:PLANNER", "code=R", type, load).keyId()).isNotEqualTo(first.keyId());
+        revisions.mutate(() -> true);
+        var updated = cache.lookup("1:PLANNER", "code=R", type, load);
+        assertThat(updated.keyId()).isNotEqualTo(first.keyId());
+        assertThat(updated.outcome()).isEqualTo(ProductionReferenceCache.Outcome.MISS);
+        backend.offline = true;
+        var fallback = cache.lookup("1:PLANNER", "code=R", type, load);
+        assertThat(fallback.outcome()).isEqualTo(ProductionReferenceCache.Outcome.FALLBACK);
+        assertThat(fallback.value()).isEqualTo(first.value());
+    }
 }

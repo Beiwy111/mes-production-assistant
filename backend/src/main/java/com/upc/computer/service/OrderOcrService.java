@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 订单 AI 识图：微信聊天截图 → 结构化订单字段；订单附件 OCR 演示比对。
+ * 订单 AI 识图：微信聊天截图 → 结构化订单字段；订单附件 OCR 比对。
  */
 @Service
 public class OrderOcrService {
@@ -51,7 +51,7 @@ public class OrderOcrService {
                     "2026-08-05", 84000.0, "4K显示器技术规格书")
     );
 
-    /** 按系统附件文件名识别（演示数据，兼容旧流程） */
+    /** 按系统附件文件名识别（预置数据，兼容旧流程） */
     public Map<String, Object> recognize(String fileName, String orderId) {
         String key = fileName != null ? fileName.trim() : "";
         Map<String, Object> fields = MOCK_BY_FILE.getOrDefault(key, defaultMock(orderId));

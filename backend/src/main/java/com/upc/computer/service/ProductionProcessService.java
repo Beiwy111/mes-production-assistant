@@ -33,18 +33,16 @@ public class ProductionProcessService {
     private UserMapper userMapper;
 
     public Map<String, Object> snapshot() {
-        Map<Long, Material> materialById = materialMapper.materialList().stream()
-                .collect(java.util.stream.Collectors.toMap(Material::getMaterialId, m -> m, (a, b) -> a));
-        List<Map<String, Object>> routes = processRouteMapper.routeList().stream()
-                .map(route -> routeRow(route, materialById.get(route.getMaterialId())))
-                .toList();
-        List<Map<String, Object>> steps = processStepMapper.stepList().stream()
+        List<Material> products = materialMapper.materialList();
+        List<ProcessStep> operations = processStepMapper.stepList();
+        var routes = routeRows(processRouteMapper.routeList(), products, operations);
+        List<Map<String, Object>> steps = operations.stream()
                 .sorted(java.util.Comparator
                         .comparing(ProcessStep::getRouteId, java.util.Comparator.nullsLast(Long::compareTo))
                         .thenComparing(ProcessStep::getStepNo, java.util.Comparator.nullsLast(Integer::compareTo)))
                 .map(this::stepRow)
                 .toList();
-        List<Map<String, Object>> materials = materialMapper.materialList().stream()
+        List<Map<String, Object>> materials = products.stream()
                 .filter(m -> "FINISHED".equals(m.getMaterialType()))
                 .map(m -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -147,7 +145,25 @@ public class ProductionProcessService {
         processStepMapper.disableStep(stepId);
     }
 
-    private Map<String, Object> routeRow(ProcessRoute route, Material material) {
+    // One read transaction fills the complete cache entry without nested mapper caches.
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> searchRoutes(String code, String name, String material) {
+        var matches = processRouteMapper.search(code, name, material);
+        if (matches.isEmpty()) return List.of();
+        return routeRows(matches, materialMapper.materialList(), processStepMapper.stepList());
+    }
+
+    private List<Map<String, Object>> routeRows(List<ProcessRoute> routes, List<Material> products,
+                                                List<ProcessStep> operations) {
+        var materials = products.stream().collect(java.util.stream.Collectors.toMap(Material::getMaterialId, m -> m, (a, b) -> a));
+        var steps = operations.stream().filter(step -> step.getRouteId() != null)
+                .sorted(java.util.Comparator.comparing(ProcessStep::getStepNo, java.util.Comparator.nullsFirst(Integer::compareTo)))
+                .collect(java.util.stream.Collectors.groupingBy(ProcessStep::getRouteId));
+        return routes.stream().map(route -> routeRow(route, materials.get(route.getMaterialId()),
+                steps.getOrDefault(route.getRouteId(), List.of()))).toList();
+    }
+
+    private Map<String, Object> routeRow(ProcessRoute route, Material material, List<ProcessStep> steps) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("routeId", route.getRouteId());
         row.put("materialId", route.getMaterialId());
@@ -160,7 +176,7 @@ public class ProductionProcessService {
         row.put("statusText", Objects.equals(route.getStatus(), 1) ? "启用" : "停用");
         row.put("createdAt", route.getCreatedAt());
         row.put("updatedAt", route.getUpdatedAt());
-        row.put("steps", processStepMapper.listByRouteId(route.getRouteId()).stream().map(this::stepRow).toList());
+        row.put("steps", steps.stream().map(this::stepRow).toList());
         return row;
     }
 

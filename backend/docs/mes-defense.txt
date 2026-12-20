@@ -594,8 +594,11 @@
 建议你操作，队友解释。两人先看一遍，现场 1 分钟就能演示。
 
 第一步  看结果
-  进入启用了主从数据源的实训环境，用管理员账号打开“系统管理工作台 → 读写分离”。
-  页面地址是实训前端地址加 /system/replication，点击“重新检测”。
+  项目根目录的终端先执行 python tools/training/show-training.py --follow
+  此命令只跟随 Docker 日志，不发业务请求。Ctrl+C 退出，--recent 可回看近 5 分钟。
+  本机 Cursor 的 8088 与 Docker 双节点是不同进程。演示用 http://127.0.0.1:28090
+  管理员打开“系统管理 → 分布式运行监控 → 读写分离”，点击“重新检测”。
+  页面地址是实训前端地址加 /system/distributed?tab=replication。
   如果只想对照效果，仓库里的 backend/docs/replication-demo.png 是实测截图。
 
 第二步  选一行讲清楚
@@ -604,11 +607,14 @@
   数据库编号来自 SQL 的 @@server_id。GTID 检查能说明采样时从库有没有追上主库。”
   两次读都只展示最多 100 条，不能只凭条数相同就说主从完全一致。
   两次操作都是 GET。右边用请求头 X-MES-Primary 指定读主库，没有修改和新增业务记录。
-  老师问写入去哪里，打开下方默认主库配置和仓储确认方法。这个页面本身没有模拟写入。
+  演示写操作时，在主从同步区域新增、修改、查询、删除自己刚建的演示记录。
+  只操作 mes_replication_demo 演示表。看写 SQL 的实际库号、影响行数和从库 SELECT。
+  核对 GTID、两边样本是否一致。检查耗时是本次核对用时，不能当作复制延迟。
   碰到普通查询也走主库，先等 4 秒再试。刚写完或从库落后时，优先读主库能避免看旧数据。
 
 第三步  对照代码，按 Ctrl+P 搜文件，再用 Ctrl+F 搜括号里的词
-  frontend/src/modules/observability/ReplicationView.vue              （重新检测）
+  frontend/src/modules/observability/ReplicationPanel.vue             （重新检测）
+  frontend/src/modules/observability/ReplicationDemo.vue              （主从同步与增删改查）
   frontend/src/modules/observability/replication.js                   （sampleRouting）
   backend/src/main/java/com/upc/computer/modules/replication/TrainingHistory.java
     搜 @@server_id，查看同一次读事务是如何取得数据库编号的。
@@ -639,6 +645,14 @@
   使用本次新镜像后，这三类请求还会记录 dbServerId 和 forcedPrimary。
   dbServerId=- 表示这次响应没有提供库号，不能据此推断走了主库。
   项目名如有变化，先用 docker ps 查实际容器名。不要投屏配置文件、请求令牌或账号密码。
+
+工艺路线缓存演示
+  打开工序设置的工艺路线查询，保持账号和筛选条件相同，连续查询同一条路线两次。
+  对照 [Memcached] 的缓存标识、MISS / HIT、处理节点和查询耗时。请求编号关联同一轮操作。
+  MISS 包括回源、序列化和回填，HIT 包括版本检查和缓存读取。请求追踪还包括鉴权等开销。
+  如果已经命中，可换一组有效条件或等待约 5 分钟，不需要清空缓存。不要预设第二次一定更快。
+  [RabbitMQ] 通过事件编号串起发件箱、发布确认和消费 ACK，主管打开时间另看通知追踪页面。
+  日志里的健康检查也可能来自 Docker，负载均衡答辩请用业务查询和页面请求编号逐条对照。
 
 哪些内容适合在哪儿展示
   09、10、11、12、18   看读写分离页面、两个应用节点的终端日志、浏览器响应头。

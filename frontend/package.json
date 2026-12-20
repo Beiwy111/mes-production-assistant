@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:local": "vite --mode standalone",
     "build": "vite build",
     "preview": "vite preview",
     "test:face": "playwright test --config playwright.face.config.mjs"

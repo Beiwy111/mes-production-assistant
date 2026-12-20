@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Database, Inbox, Layers, MailCheck, Play, RefreshCw, Send } from 'lucide-vue-next'
+import RouteCacheHistory from '../production/RouteCacheHistory.vue'
 import request from '@/utils/request'
 import { hitRate, outboxCount } from './diagnostics'
 
@@ -37,16 +38,16 @@ const stages = computed(() => {
   return ['first','second'].map((key, i) => {
     const value = r?.[key]
     return [value?.hit ? Layers : Database, i ? '第二次查询' : '第一次查询',
-      value ? (value.hit ? '命中 Memcached' : '未命中，读取 MySQL') : '工艺路线数量', value && '工艺路线 ' + value.routes + ' 条']
+      value ? (value.hit ? '命中 Memcached' : '未命中 · MySQL') : '待查询', value && '工艺路线 ' + value.routes + ' 条']
   })
 })
 const conclusion = computed(() => {
   if (probing.value) return queue ? '正在发送、取出并核对消息…' : '正在连续读取两次工艺路线数量…'
   const r = result.value
-  if (!r) return queue ? '发送一条只含随机编号的消息，观察队列中待消费数量的变化。' : '对同一临时键连续查询两次，观察第二次是否需要访问数据库。'
-  if (queue) return '收发编号一致，已确认消费。消息编号 ' + r.messageId
+  if (!r) return ''
+  if (queue) return '收发编号一致 · 已消费 · ' + r.messageId
   const reads = [r.first, r.second].filter(item => !item.hit).length
-  return '本轮查询 2 次，读取 MySQL ' + reads + ' 次，命中缓存 ' + (2 - reads) + ' 次。'
+  return 'MySQL ' + reads + ' 次 · 缓存命中 ' + (2 - reads) + ' 次'
 })
 
 async function refresh() {
@@ -93,27 +94,7 @@ onUnmounted(() => controller.abort())
 
 <template>
   <div class="diagnostics">
-    <section>
-      <header>
-        <div>
-          <h3>{{ queue ? '消息队列演示' : '缓存命中演示' }}</h3>
-          <p>{{ queue ? '消息只进入临时队列，测试结束后删除队列，不发送业务通知。' : '连续查询工艺路线数量。演示缓存独立存放，用完即清理。' }}</p>
-        </div>
-        <el-button type="primary" :loading="probing" :disabled="reading || !snapshot" @click="probe">
-          <Play v-if="!probing" />{{ queue ? '发送一条测试消息' : '连续查询两次' }}
-        </el-button>
-      </header>
-      <div class="flow" :class="{ measured: result }">
-        <template v-for="([icon, label, value, note], i) in stages" :key="label">
-          <ArrowRight v-if="i" class="arrow" />
-          <article :class="{ pending: !result }">
-            <component :is="icon" /><small>{{ label }}</small>
-            <strong>{{ value }}</strong><small v-if="note">{{ note }}</small>
-          </article>
-        </template>
-      </div>
-      <footer aria-live="polite" :class="{ warning: issue }">{{ issue || conclusion }}</footer>
-    </section>
+    <RouteCacheHistory v-if="!queue" />
     <section>
       <header>
         <h3>{{ queue ? '业务消息 · RabbitMQ' : '业务缓存 · Memcached' }}</h3>
@@ -131,10 +112,31 @@ onUnmounted(() => controller.abort())
         </div>
         <p v-if="queue" class="note">
           <b :class="{ warning: !snapshot.broker?.reachable }">{{ snapshot.broker?.reachable ? '消息服务可达' : snapshot.broker?.enabled === false ? '消息服务未启用' : '未确认消息服务可达' }}</b>
-          · 前三项来自业务发件箱，已发布仅表示已交给消息服务。图谱重试 {{ snapshot.graph?.queues?.retry ?? '—' }} 条，异常 {{ snapshot.graph?.queues?.invalid ?? '—' }} 条。
+          · 图谱重试 {{ snapshot.graph?.queues?.retry ?? '—' }} · 图谱异常 {{ snapshot.graph?.queues?.invalid ?? '—' }}
         </p>
-        <p v-else class="note">仅统计 {{ snapshot.instanceId }} 启动以来的业务缓存访问。刷新时可能切换节点。上方临时键演示不计入业务指标。</p>
       </template>
+    </section>
+    <section :class="{ first: queue }">
+      <header>
+        <h3>{{ queue ? '临时队列' : '独立缓存检测' }}</h3>
+        <el-button type="primary" :loading="probing" :disabled="reading || !snapshot" @click="probe">
+          <Play v-if="!probing" />{{ queue ? '发送一条测试消息' : '连续查询两次' }}
+        </el-button>
+      </header>
+      <div class="flow" :class="{ measured: result }">
+        <template v-for="([icon, label, value, note], i) in stages" :key="label">
+          <ArrowRight v-if="i" class="arrow" />
+          <article :class="{ pending: !result }">
+            <component :is="icon" /><small>{{ label }}</small>
+            <strong>{{ value }}</strong><small v-if="note">{{ note }}</small>
+          </article>
+        </template>
+      </div>
+      <footer v-if="issue || conclusion" aria-live="polite" :class="{ warning: issue }">{{ issue || conclusion }}</footer>
     </section>
   </div>
 </template>
+
+<style scoped>
+.first { order: -1; }
+</style>

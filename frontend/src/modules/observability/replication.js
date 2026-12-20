@@ -4,6 +4,27 @@ const reports = [
   ['inventory', '库存流水', 'inventory_transaction']
 ]
 
+// Match the full token and the source timestamp, even when the view shows a short code.
+export function compareDemo({ primary, replica, caughtUp }, probe = '', deleted = false) {
+  if (!primary || !replica) return 'unavailable'
+  if (!Number.isInteger(primary.serverId) || !Number.isInteger(replica.serverId) ||
+      primary.serverId === replica.serverId || primary.readOnly !== false || replica.readOnly !== true) return 'invalid'
+  const key = probe || primary.rows[0]?.probeId
+  if (!key) return 'empty'
+  const original = primary.rows.find(r => r.probeId === key)
+  const copy = replica.rows.find(r => r.probeId === key)
+  if (deleted && probe) {
+    if (original) return 'different'
+    return !copy && caughtUp === true ? 'matched' : 'pending'
+  }
+  if (!original) return 'missing'
+  if (!copy) return 'pending'
+  if (original.id !== copy.id) return 'different'
+  if (original.writtenAt !== copy.writtenAt || original.quantity !== copy.quantity)
+    return caughtUp === false ? 'pending' : 'different'
+  return 'matched'
+}
+
 export async function sampleRouting(client, signal) {
   const get = (path, config = {}) => client.get(path, { silent: true, signal, ...config })
   // Keep only diagnostic metadata. No business rows or credentials in the view.

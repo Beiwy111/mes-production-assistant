@@ -142,11 +142,15 @@ mvn spring-boot:run
 
 ### 启动前端
 
+默认先启动 [Docker 业务服务](backend/deploy/training/README.md)，确认 [28090](http://127.0.0.1:28090) 可用。以下命令启动的 [5173](http://localhost:5173) 与 28090 使用同一套账号、订单和大屏数据。任一入口提交订单后，另一个入口的[运营大屏](docs/manufacturing-command-center.md)会自动刷新。
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
+
+单独使用前面启动的本机 8088 后端时，在 frontend 目录运行 `npm run dev:local`。该模式使用独立数据库，适合调试本机专属功能。默认共享模式在 28090 不可用时不会自动切到本机库。
 
 详细的目录对照、运行入口和资料位置见 [目录导航](docs/DIRECTORY-MAP.md)。
 

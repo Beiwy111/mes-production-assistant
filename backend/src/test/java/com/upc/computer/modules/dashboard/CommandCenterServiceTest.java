@@ -54,6 +54,16 @@ class CommandCenterServiceTest {
         assertEquals(1,monthly.get(5).get("orderCount"));
     }
 
+    @Test void countsImportedBatchesBySourceRegardlessOfDisplayName() {
+        var imported = new HashMap<>(order(1,"上海云屏数字有限公司","300","3","PENDING"));
+        imported.put("generatedBatch",1);
+        var regular = order(2,"上海云屏数字有限公司","100","1","PENDING");
+        var result = service.aggregate(List.of(imported,regular),List.of(),List.of(),LocalDate.of(2026,11,29));
+        assertEquals(1,summary(result).get("trainingOrderCount"));
+        assertEquals(2,summary(result).get("orderCount"));
+        assertEquals(1,summary(result).get("customerCount"));
+    }
+
     @Test void emptyDatabaseIsAnExplicitZeroSnapshot() {
         var result=service.aggregate(List.of(),List.of(),List.of(),LocalDate.of(2026,11,29));
         assertEquals(0,summary(result).get("orderCount"));

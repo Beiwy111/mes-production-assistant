@@ -2,6 +2,39 @@
 import argparse,base64,csv,json,subprocess,time,urllib.request,urllib.error,uuid
 from pathlib import Path
 import pymysql
+import pika
+
+
+def confirm_test_messages(cfg, run, invalid, replayed, port=25672):
+    """Confirm only the two identified samples after the replay has been verified."""
+    queue = 'mes.training.notifications.dead'
+    credentials = pika.PlainCredentials(cfg['rabbitUser'], cfg['rabbitPassword'])
+    conn = pika.BlockingConnection(pika.ConnectionParameters('127.0.0.1', port, credentials=credentials))
+    try:
+        channel = conn.channel()
+        count = channel.queue_declare(queue, passive=True).method.message_count
+        if count > 100:
+            raise RuntimeError('Inspect existing dead letters before confirming test messages')
+        remaining = {invalid.encode(), replayed.encode()}
+        tags = []
+        for _ in range(count):
+            method, props, body = channel.basic_get(queue, auto_ack=False)
+            if method is None:
+                break
+            if (props.headers or {}).get('mes-audit-run') == run and body in remaining:
+                tags.append(method.delivery_tag)
+                remaining.remove(body)
+            if not remaining:
+                break
+        if remaining:
+            raise RuntimeError('Test messages did not match, leaving dead letters unconfirmed')
+        channel.tx_select()
+        for tag in tags:
+            channel.basic_ack(tag, multiple=False)
+        channel.tx_commit()
+    finally:
+        conn.close()  # Unrelated deliveries remain unacknowledged and return to their queue.
+
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--stage',type=Path,required=True);ap.add_argument('--accounts',type=Path,required=True);args=ap.parse_args()
@@ -46,8 +79,12 @@ def main():
     def received(event):return notification('SELECT event_id FROM notification_event WHERE event_id=%s',(event,))
     def management(path,body=None):
         auth=base64.b64encode((cfg['rabbitUser']+':'+cfg['rabbitPassword']).encode()).decode();req=urllib.request.Request('http://127.0.0.1:25673/api/'+path,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json','Authorization':'Basic '+auth});return json.load(urllib.request.urlopen(req,timeout=5))
-    def publish(body,routing='production.plan.submitted'):
-        response=management('exchanges/%2F/mes.training.events/publish',{'routing_key':routing,'payload':body,'payload_encoding':'string','properties':{'delivery_mode':2,'content_type':'application/json'}});assert response['routed']
+    run = uuid.uuid4().hex
+    def publish(body,routing='production.plan.submitted',fault=False):
+        props = {'delivery_mode':2,'content_type':'application/json'}
+        if fault:
+            props['headers'] = {'mes-audit-run':run}
+        response=management('exchanges/%2F/mes.training.events/publish',{'routing_key':routing,'payload':body,'payload_encoding':'string','properties':props});assert response['routed']
     def ddl(sql):
         p=subprocess.run(compose+['exec','-T','mysql-primary','sh','-c','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -D mes_notifications'],input=sql.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE);assert p.returncode==0,'Training fault constraint failed'
     try:
@@ -63,18 +100,22 @@ def main():
         publish(event['payload']);time.sleep(1)
         assert notification('SELECT COUNT(*) qty FROM notification_inbox WHERE event_id=%s',(event['event_id'],))[0]['qty']==1
         report['cases'].append({'case':'real broker redelivery creates one inbox row','passed':True})
-        before=management('queues/%2F/mes.training.notifications.dead').get('messages',0);publish('{"schemaVersion":999}')
+        invalid='{"schemaVersion":999}'
+        before=management('queues/%2F/mes.training.notifications.dead').get('messages',0);publish(invalid,fault=True)
         wait(lambda:management('queues/%2F/mes.training.notifications.dead').get('messages',0)>before)
         report['cases'].append({'case':'invalid envelope is dead-lettered without hot requeue','passed':True})
         poison_id='FAULT-'+uuid.uuid4().hex;valid=json.loads(event['payload']);valid.update(eventId=str(uuid.uuid4()),eventType='system.notification',aggregateId=poison_id)
         ddl("ALTER TABLE notification_inbox ADD CONSTRAINT training_notification_reject CHECK(aggregate_id<>'"+poison_id+"')");constraint=True
-        before=management('queues/%2F/mes.training.notifications.dead').get('messages',0);publish(json.dumps(valid),'system.notification')
+        before=management('queues/%2F/mes.training.notifications.dead').get('messages',0);publish(json.dumps(valid),'system.notification',fault=True)
         wait(lambda:management('queues/%2F/mes.training.notifications.dead').get('messages',0)>before)
         assert not received(valid['eventId'])
-        dead=management('queues/%2F/mes.training.notifications.dead/get',{'count':10,'ackmode':'ack_requeue_true','encoding':'auto','truncate':100000})
+        dead=management('queues/%2F/mes.training.notifications.dead/get',{'count':100,'ackmode':'ack_requeue_true','encoding':'auto','truncate':100000})
         receipt=next(m for m in dead if valid['eventId'] in m.get('payload',''));assert receipt['properties']['headers']['mes-retry']==3
         ddl('ALTER TABLE notification_inbox DROP CHECK training_notification_reject');constraint=False
         publish(json.dumps(valid),'system.notification');wait(lambda:received(valid['eventId']))
+        if notification('SELECT COUNT(*) qty FROM notification_inbox WHERE event_id=%s',(valid['eventId'],))[0]['qty'] != 1:
+            raise RuntimeError('Replay not verified')
+        confirm_test_messages(cfg,run,invalid,json.dumps(valid))
         report['cases'].append({'case':'DB failure retries three times, rolls back dedup, then recovers after explicit replay','retryCount':3,'passed':True})
         report['success']=True
     except Exception as e:report['success']=False;report['error']=str(e)

@@ -35,7 +35,7 @@
             <dt>批次</dt><dd>{{ displayContext.batchNo }}</dd>
             <dt>序列号</dt><dd>{{ displayContext.serialNo }}</dd>
           </dl>
-          <p v-if="usingMockContext" class="sv-mock-tag">演示数据 · 进入具体质检单后自动关联</p>
+          <p v-if="!inspection?.inspectionNo" class="sv-context-hint">尚未关联质检单，请从质检单进入以关联检测结果。</p>
         </div>
 
         <div class="sv-card sv-card--upload">
@@ -345,35 +345,13 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { detectAppearance, generateVisionReport } from '@/modules/quality/api/quality'
 import { compressImageForYolo, mapWithConcurrency } from '@/utils/visionImage'
 import { originalImageNotice } from '@/api/visionEvidence'
 
 const MAX_FILES = 10
-
-const MOCK_PRODUCTS = [
-  '27寸 IPS 办公显示器',
-  '32寸 4K 电竞显示器',
-  '24寸 1080P 商用屏',
-  '34寸 曲面带鱼屏',
-  '23.8寸 窄边框显示器'
-]
-
-function genMockContext() {
-  const suffix = String(Math.floor(Math.random() * 9000) + 1000)
-  const now = new Date()
-  const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-  const batchSeq = String(Math.floor(Math.random() * 900) + 100)
-  const batchNo = `BATCH-FP-${ym}-${batchSeq}`
-  return {
-    inspectionNo: `QC-AV-${suffix}`,
-    materialName: MOCK_PRODUCTS[Math.floor(Math.random() * MOCK_PRODUCTS.length)],
-    batchNo,
-    serialNo: `SN-${batchNo.slice(-8)}-${String(Math.floor(Math.random() * 99) + 1).padStart(2, '0')}`
-  }
-}
 
 let idSeq = 0
 function nextId() {
@@ -394,23 +372,17 @@ const detailMode = ref(false)
 const detecting = ref(false)
 const detectCursor = ref(0)
 const activeTab = ref('compare')
-const mockContext = ref(null)
 const aiReport = ref(null)
 const reportLoading = ref(false)
 const pdfLoading = ref(false)
 const uploadRef = ref(null)
 
-const usingMockContext = computed(() => !props.inspection?.inspectionNo)
-
-const displayContext = computed(() => {
-  const mock = mockContext.value || {}
-  return {
-    inspectionNo: props.inspection?.inspectionNo || mock.inspectionNo || '—',
-    materialName: props.inspection?.materialName || mock.materialName || '—',
-    batchNo: props.inspection?.batchNo || mock.batchNo || '—',
-    serialNo: props.unitLabel || mock.serialNo || '—'
-  }
-})
+const displayContext = computed(() => ({
+  inspectionNo: props.inspection?.inspectionNo || '—',
+  materialName: props.inspection?.materialName || '—',
+  batchNo: props.inspection?.batchNo || '—',
+  serialNo: props.unitLabel || '—'
+}))
 
 const isMulti = computed(() => items.value.length > 1)
 const activeItem = computed(() => items.value[activeIndex.value] || null)
@@ -455,12 +427,6 @@ const detectButtonText = computed(() => {
 })
 
 const detectProgressText = computed(() => `${detectCursor.value}/${items.value.length}`)
-
-watch(visible, (open) => {
-  if (open && !props.inspection?.inspectionNo) {
-    mockContext.value = genMockContext()
-  }
-})
 
 const viewTabs = [
   { key: 'compare', label: '对比视图' },
@@ -768,7 +734,6 @@ function reset() {
   detecting.value = false
   detectCursor.value = 0
   activeTab.value = 'compare'
-  mockContext.value = null
   aiReport.value = null
   reportLoading.value = false
   pdfLoading.value = false
@@ -918,7 +883,7 @@ function reset() {
   word-break: break-all;
 }
 
-.sv-mock-tag {
+.sv-context-hint {
   margin: 10px 0 0;
   font-size: 11px;
   color: #909399;

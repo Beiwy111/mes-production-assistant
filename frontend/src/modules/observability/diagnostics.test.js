@@ -1,6 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hitRate, logFilter, matchTrace, outboxCount, traceHistory } from './diagnostics.js'
+import { hitRate, logFilter, matchTrace, outboxCount, traceHistory, waterfall } from './diagnostics.js'
+
+test('only measured spans appear in the waterfall, including sub-ms receipts', () => {
+  assert.deepEqual(waterfall({ms:30}), [])
+  const rows=waterfall({ms:20,timing:'session;dur=2.500, history;dur=10.000'})
+  assert.deepEqual(rows.map(r=>r.ms),['2.50','10.00','7.50'])
+  assert.deepEqual(rows.map(r=>r.left),[0,12.5,62.5])
+  const rounded=waterfall({ms:0,timing:'session;dur=0.2, history;dur=0.1'})
+  assert.ok(rounded.every(r=>r.width>=0 && r.left+r.width<=100.001))
+})
+
+test('explicit primary probe sends the routing header without guessing the database',async()=>{
+  const base=history()
+  const client={...base,get(path,options){
+    assert.equal(options.headers['X-MES-Primary'],'true')
+    return base.get(path,options)
+  }}
+  const row=await traceHistory(client,'quality',undefined,true)
+  assert.equal(row.route,'从库')
+})
 
 const id = '0123456789abcdef0123456789abcdef'
 const eventId = '6d0b2a46-5d21-457f-94d3-5a16193519ec'

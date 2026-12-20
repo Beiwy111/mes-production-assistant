@@ -69,22 +69,24 @@
 
       <el-tab-pane label="工艺流程" name="route">
         <div class="query-bar">
-          <el-form inline>
+          <el-form inline @submit.prevent="queryRoutes">
             <el-form-item label="工艺路线编号">
-              <el-input v-model="routeQuery.code" clearable placeholder="请输入工艺路线编号" />
+              <el-input :disabled="loading" maxlength="128" v-model="routeQuery.code" clearable placeholder="请输入工艺路线编号" />
             </el-form-item>
             <el-form-item label="工艺路线名称">
-              <el-input v-model="routeQuery.name" clearable placeholder="请输入工艺路线名称" />
+              <el-input :disabled="loading" maxlength="128" v-model="routeQuery.name" clearable placeholder="请输入工艺路线名称" />
             </el-form-item>
             <el-form-item label="适用产品">
-              <el-input v-model="routeQuery.material" clearable placeholder="请输入产品名称" />
+              <el-input :disabled="loading" maxlength="128" v-model="routeQuery.material" clearable placeholder="请输入产品名称" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="loadData()">查询</el-button>
-              <el-button @click="resetRouteQuery">重置</el-button>
+              <el-button type="primary" :disabled="loading" native-type="submit">查询</el-button>
+              <el-button :disabled="loading" @click="resetRouteQuery">重置</el-button>
             </el-form-item>
           </el-form>
         </div>
+
+        <RouteCacheHistory v-if="currentQuery" :receipt="currentQuery.receipt" />
 
         <div class="table-actions">
           <el-button type="primary" plain @click="openRouteDialog()">新增</el-button>
@@ -221,11 +223,15 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRoute } from 'vue-router'
+import RouteCacheHistory from '../RouteCacheHistory.vue'
+import { recordRouteQuery } from '../routeCache.js'
 import { useUserStore } from '@/stores/user'
 import {
   disableProcessRoute,
   disableProcessStep,
   fetchProcessSnapshot,
+  searchProcessRoutes,
   saveProcessRoute,
   saveProcessStep
 } from '@/api/process'
@@ -235,7 +241,10 @@ const loading = ref(false)
 const saving = ref(false)
 const routeDialogVisible = ref(false)
 const stepDialogVisible = ref(false)
-const activeTab = ref('step')
+const activeTab = ref(useRoute().query.tab === 'route' ? 'route' : 'step')
+const cacheEnabled = ref(false)
+const lastQuery = ref(null)
+let sequence = 0
 const routeRows = ref([])
 const allSteps = ref([])
 const materials = ref([])
@@ -264,7 +273,11 @@ const filteredStepRows = computed(() => stepRows.value.filter((row) => {
   return matchCode && matchName && matchRoute
 }))
 
-const filteredRouteRows = computed(() => routeRows.value.filter((row) => {
+const currentQuery = computed(() => {
+  const query = lastQuery.value
+  return query && Object.keys(routeQuery).every(k => query.params[k] === routeQuery[k]) ? query : null
+})
+const filteredRouteRows = computed(() => currentQuery.value?.routes ?? routeRows.value.filter((row) => {
   const matchCode = !routeQuery.code || row.routeCode?.includes(routeQuery.code)
   const matchName = !routeQuery.name || row.routeName?.includes(routeQuery.name)
   const matchMaterial = !routeQuery.material || row.materialName?.includes(routeQuery.material)
@@ -295,15 +308,38 @@ function defaultStepForm() {
   }
 }
 
+async function queryRoutes() {
+  if (loading.value) return
+  if (!cacheEnabled.value) return loadData()
+  const id = ++sequence
+  const params = { ...routeQuery }
+  loading.value = true
+  try {
+    const { routes, receipt } = await searchProcessRoutes(params)
+    if (id !== sequence) return
+    lastQuery.value = { params, routes, receipt }
+    recordRouteQuery(userStore.userInfo, params, receipt)
+  } catch (error) {
+    if (id === sequence) lastQuery.value = null
+    throw error
+  } finally {
+    if (id === sequence) loading.value = false
+  }
+}
+
 async function loadData() {
+  const id = ++sequence
   loading.value = true
   try {
     const data = await fetchProcessSnapshot()
+    if (id !== sequence) return
+    cacheEnabled.value = Boolean(data.routeCache)
+    lastQuery.value = null
     routeRows.value = data.routes || []
     allSteps.value = data.steps || []
     materials.value = data.materials || []
   } finally {
-    loading.value = false
+    if (id === sequence) loading.value = false
   }
 }
 
@@ -400,6 +436,7 @@ function resetStepQuery() {
 }
 
 function resetRouteQuery() {
+  lastQuery.value = null
   Object.assign(routeQuery, { code: '', name: '', material: '' })
 }
 

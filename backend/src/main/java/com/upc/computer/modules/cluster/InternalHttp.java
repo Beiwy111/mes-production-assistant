@@ -1,4 +1,5 @@
 package com.upc.computer.modules.cluster;
+import com.upc.computer.modules.observability.TeachingLog;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,6 +42,7 @@ public final class InternalHttp {
     }
 
     public <T> T post(String path, Object input, Class<T> type) {
+        long start = System.nanoTime();
         try {
             var request = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout)
                     .header("Authorization", token).header("Content-Type", "application/json")
@@ -50,7 +52,17 @@ public final class InternalHttp {
             if (reply.statusCode() == 413) throw new BusinessException(413, "文件过大");
             if (reply.statusCode() != 200) throw new IOException();
             T result = JSON.readValue(reply.body(), type);
-            if (result != null) return result;
+            if (result != null) {
+                String operation = switch(path) {
+                    case "/customer/save" -> "共享文件写入";
+                    case "/customer/read" -> "共享文件读取";
+                    case "/list", "/options", "/detail" -> "库存联查";
+                    default -> "内部调用";
+                };
+                TeachingLog.LOG.info("[MES][微服务] {} HTTP状态={} 响应={}字节 耗时={} ms",
+                        operation,reply.statusCode(),reply.body().length,TeachingLog.ms(start));
+                return result;
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (IOException unavailable) {

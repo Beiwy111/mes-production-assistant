@@ -5,7 +5,8 @@ import { startProductionEvents } from '@/modules/realtime/productionEvents'
 
 // One connection also covers full-screen production boards and assistant pages.
 export function useProductionRealtime() {
-  if (import.meta.env.VITE_TRAINING_REALTIME !== 'true') return
+  const enabled = import.meta.env.VITE_TRAINING_REALTIME ?? (import.meta.env.DEV ? 'true' : 'false')
+  if (enabled !== 'true') return
   const user = useUserStore(), mes = useMesStore()
   let stop = () => {}, stopWatch = () => {}, timer
   function changed(event) {

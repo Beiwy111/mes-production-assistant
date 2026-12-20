@@ -80,7 +80,10 @@ public class OperationsDiagnostics {
                 throw new IOException("Probe delivery not verified");
             }
             channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
-            return new QueueResult(id, before, queued, channel.messageCount(queue));
+            var result = new QueueResult(id, before, queued, channel.messageCount(queue));
+            TeachingLog.LOG.info("[MES][RabbitMQ] 独立队列探测 消息={} 发送前={} 入队后={} 消费后={}",
+                    id, before, queued, result.remaining());
+            return result;
         } finally {
             channel.queueDelete(queue);
         }
@@ -97,14 +100,22 @@ public class OperationsDiagnostics {
         String key = "mes:monitor:routes:" + UUID.randomUUID();
         try {
             try {
-                var first = readRoutes(backend, key);
-                return Result.success(new CacheResult(first, readRoutes(backend, key)));
+                var first = timedRead(backend, key, 1);
+                return Result.success(new CacheResult(first, timedRead(backend, key, 2)));
             } finally {
                 backend.delete(key);
             }
         } catch (IOException | NumberFormatException failed) {
             throw new BusinessException(503, "未完成缓存读写核对，请检查 Memcached");
         }
+    }
+
+    private CacheRead timedRead(ReferenceCacheBackend backend, String key, int index) throws IOException {
+        long start = System.nanoTime();
+        var read = readRoutes(backend, key);
+        TeachingLog.LOG.info("[MES][Memcached] 路线数量探测 第{}次 状态={} 路线数={} 查询耗时={} ms",
+                index, read.hit() ? "HIT" : "MISS", read.routes(), TeachingLog.ms(start));
+        return read;
     }
 
     private CacheRead readRoutes(ReferenceCacheBackend backend, String key) throws IOException {

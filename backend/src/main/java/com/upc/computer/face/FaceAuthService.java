@@ -14,7 +14,7 @@ import java.util.concurrent.Semaphore;
 @Service
 public class FaceAuthService {
     public static final String CONSENT_VERSION = "face-demo-2026-11-v5";
-    public static final String NOTICE = "仅用于本 MES 的人脸录入和账号验证。点击开始后，浏览器会间隔采集画面并交由 CompreFace 检测；绿色检测框仅表示人脸与画质符合要求。管理中心由你手动拍摄，展示实际提交的照片和目标账号，确认后才保存；管理员代录入还须取得目标本人知情同意，并明确确认目标账号。登录在检测通过后自动提交，同一张图像须先通过本地 RGB 被动活体检测再进行账号比对；匹配测试仅检查相似度，不验证活体，也不生成登录凭证。可随时停止检测。MES 和本地活体服务不保存原始图像或特征向量，CompreFace 处理并保存录入的人脸特征；其原图留存由管理员配置。你可以随时撤销绑定。RGB 活体检测不能可靠抵御所有照片、屏幕翻拍、视频或其他攻击，仍仅限演示，请保留密码登录方式。";
+    public static final String NOTICE = "仅用于本 MES 的人脸录入和账号验证。点击开始后，浏览器会间隔采集画面并交由 CompreFace 检测；绿色检测框仅表示人脸与画质符合要求。管理中心由你手动拍摄，展示实际提交的照片和目标账号，确认后才保存；管理员代录入还须取得目标本人知情同意，并明确确认目标账号。登录在检测通过后自动提交，同一张图像须先通过本地 RGB 被动活体检测再进行账号比对；匹配测试仅检查相似度，不验证活体，也不生成登录凭证。可随时停止检测。MES 和本地活体服务不保存原始图像或特征向量，CompreFace 处理并保存录入的人脸特征；其原图留存由管理员配置。你可以随时撤销绑定。RGB 活体检测不能可靠抵御所有照片、屏幕翻拍、视频或其他攻击，仅限受控环境试用，请保留密码登录方式。";
     private static final Logger log = LoggerFactory.getLogger(FaceAuthService.class);
     private final FaceAuthProperties properties;
     private final FaceStore store;

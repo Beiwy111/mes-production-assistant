@@ -29,6 +29,13 @@ class PlanningChangeScopeTest {
         }
         public void close() { hub.close(); }
     }
+    @Test void ordersRefreshOnlyAuthorizedCommandCenterSessions() throws Exception {
+        var event = BusinessEvent.orderChanged();
+        try (var clients = new Clients()) {
+            for (var role : List.of("ADMIN", "MANAGER")) clients.expects(role, "user", event, true);
+            for (var role : List.of("ORDER", "CUSTOMER", "WAREHOUSE", "PLANNER")) clients.expects(role, "user", event, false);
+        }
+    }
     @Test void rescheduleRefreshesAuthorizedPlanningBoardsButNotUnrelatedRoles() throws Exception {
         var event = BusinessEvent.create("production.plan.rescheduled", "PP1",
                 List.of(new BusinessEvent.Target("PLANNER", "")), Map.of());

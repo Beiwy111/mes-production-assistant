@@ -20,7 +20,7 @@ def main():
     data['deepseek']['api-key']='${DEEPSEEK_API_KEY:}';data['deepseek-finance']['enabled']=False;data['qwen']['enabled']=False;data['ai']['api-key']='${AI_API_KEY:}'
     data['yolo'].update(enabled=False,mock=False,**{'base-url':'http://yolo-optional:8000','project-dir':'/var/lib/mes/yolo'})
     data['mes']={'demo':{'enabled':False},'face':{'enabled':False},'instance-id':'${MES_INSTANCE_ID}','runtime':{'persistence-enabled':True},'training':{'enabled':True,'service-secret':'${MES_SERVICE_SECRET}',
-        'cluster':{'enabled':True},'acceptance':{'enabled':'${TRAINING_ACCEPTANCE_ENABLED:false}'},'events':{'enabled':True},'exports':{'enabled':True},'metrics':{'enabled':True},'realtime':{'enabled':True,'allowed-origin':'${MES_PUBLIC_ORIGIN:http://127.0.0.1:28090}'},
+        'cluster':{'enabled':True},'acceptance':{'enabled':'${TRAINING_ACCEPTANCE_ENABLED:false}'},'events':{'enabled':True},'exports':{'enabled':True},'metrics':{'enabled':True},'realtime':{'enabled':True,'allowed-origin':'${MES_PUBLIC_ORIGIN:http://127.0.0.1:28090,http://localhost:28090}'},
         'notifications':{'enabled':True,'url':'http://notification-service:8092'},'rabbit':{'host':'rabbitmq','port':5672,'username':'${RABBITMQ_USER}','password':'${RABBITMQ_PASSWORD}'},
         'cache':{'enabled':True,'host':'memcached','port':11211},'integration':{'enabled':True,'rmi-host':'integration-service','registry-port':2199,'soap-url':'http://integration-service:28095/soap'},
         'datasource':{'enabled':True,'replica-url':'jdbc:mysql://mysql-replica:3306/mes_training?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&connectTimeout=800&socketTimeout=1200','replica-user':'mes_training_read','replica-password':'${MYSQL_READ_PASSWORD}'}}}

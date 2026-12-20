@@ -1,5 +1,5 @@
 app:
-  description: 公共论文RAG演示；不接MES实时数据、GraphRAG或七业务Agent。
+  description: 公共论文检索；不接MES实时数据、GraphRAG或七业务Agent。
   icon: 🤖
   icon_background: '#FFEAD5'
   mode: workflow

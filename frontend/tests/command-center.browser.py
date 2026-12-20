@@ -1,4 +1,4 @@
-"""Read-only local DB/API and browser acceptance; never inserts business fixtures."""
+"""Read-only DB/API and browser acceptance for shared or standalone Vite."""
 from pathlib import Path
 import json, os, time, yaml, pymysql, requests
 from playwright.sync_api import sync_playwright
@@ -6,10 +6,18 @@ from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'docs/screenshots/command-center'
 OUT.mkdir(parents=True,exist_ok=True)
-BASE='http://127.0.0.1:8088'
-cfg=yaml.safe_load((ROOT/'backend/src/main/resources/application-local.yaml').read_text(encoding='utf-8')) or {}
-ds=cfg.get('spring',{}).get('datasource',{})
-db=pymysql.connect(host='localhost',user=ds.get('username','root'),password=ds.get('password') or os.environ.get('MYSQL_PASSWORD',''),database='display_manufacturing',charset='utf8mb4',cursorclass=pymysql.cursors.DictCursor)
+WEB='http://localhost:5173'
+BASE=WEB+'/api'
+standalone=os.environ.get('MES_SCREEN_STANDALONE')=='1'
+if standalone:
+    cfg=yaml.safe_load((ROOT/'backend/src/main/resources/application-local.yaml').read_text(encoding='utf-8')) or {}
+    ds=cfg.get('spring',{}).get('datasource',{})
+    settings=dict(host='localhost',user=ds.get('username','root'),password=ds.get('password') or os.environ.get('MYSQL_PASSWORD',''),database='display_manufacturing')
+else:
+    stage=os.environ.get('TRAINING_CONFIG_DIR') or (ROOT/'tmp/all-training-stage.txt').read_text(encoding='utf-8-sig').strip()
+    cfg=json.loads((Path(stage)/'stack-private.json').read_text(encoding='utf-8-sig'))
+    settings=dict(host='127.0.0.1',port=23306,user='mes_training_app',password=cfg['appPassword'],database='mes_training')
+db=pymysql.connect(**settings,charset='utf8mb4',cursorclass=pymysql.cursors.DictCursor)
 with db.cursor() as q:
     q.execute("SELECT u.username,r.role_code FROM user u JOIN role r ON r.role_id=u.role_id WHERE u.status=1 AND r.role_code IN ('MANAGER','CUSTOMER') ORDER BY u.user_id")
     users=q.fetchall()
@@ -36,6 +44,9 @@ result=requests.get(BASE+'/mes/dashboard/command-center',headers=headers,timeout
 assert result.get('code')==200,result.get('message')
 data=result['data']; s=data['summary']
 print('API snapshot received and database assertions starting',flush=True)
+if not standalone:
+    peer=requests.get('http://127.0.0.1:28090/api/mes/dashboard/command-center',headers=headers,timeout=45).json()
+    assert peer['code']==200 and peer['data']['summary']==s, '5173 and 28090 session or totals differ'
 assert s['orderCount']==expected['n']
 assert float(s['amount'])==float(expected['amount'])
 assert float(s['orderedQty'])==float(quantity)
@@ -50,7 +61,7 @@ with sync_playwright() as p:
     context=browser.new_context(viewport={'width':1920,'height':1080},device_scale_factor=1)
     context.add_init_script('sessionStorage.setItem("token",'+json.dumps(token)+');sessionStorage.setItem("userInfo",'+json.dumps(json.dumps(user,ensure_ascii=False))+');')
     page=context.new_page();page.on('pageerror',lambda e:report['pageErrors'].append(str(e)))
-    page.goto('http://127.0.0.1:5173/production/command-center',wait_until='domcontentloaded',timeout=90000)
+    page.goto(WEB+'/production/command-center',wait_until='domcontentloaded',timeout=90000)
     try:
         page.wait_for_function("document.querySelectorAll('.cc-city').length >= 2",timeout=45000)
     except Exception:
@@ -139,7 +150,7 @@ with sync_playwright() as p:
     assert '暂无订单' in page.locator('.cc-order-panel').inner_text()
     report['checks'].append('empty database shows explicit zero and empty states')
     fallback=context.new_page();fallback.add_init_script("const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){if(type==='webgl'||type==='webgl2'||type==='experimental-webgl')return null;return original.call(this,type,...args)}")
-    fallback.goto('http://127.0.0.1:5173/production/command-center',wait_until='domcontentloaded')
+    fallback.goto(WEB+'/production/command-center',wait_until='domcontentloaded')
     fallback.on('pageerror',lambda e:report['pageErrors'].append(str(e)))
     for view in ['全国业务分布','工厂产线全景']:
         fallback.get_by_role('button',name=view,exact=True).click()

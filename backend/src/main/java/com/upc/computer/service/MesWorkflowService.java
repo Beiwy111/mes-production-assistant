@@ -3411,7 +3411,7 @@ public class MesWorkflowService {
         if (!users.isEmpty()) {
             return users;
         }
-        // 兜底：演示账号命名
+        // 按账号命名规则补充匹配
         return userMapper.userList().stream()
                 .filter(u -> u.getStatus() != null && u.getStatus() == 1)
                 .filter(u -> u.getUsername() != null
@@ -3913,7 +3913,7 @@ public class MesWorkflowService {
         List<DispatchTask> workOrderDispatches = dispatchTaskMapper.dispatchList().stream()
                 .filter(d -> dispatch.getWorkOrderId().equals(d.getWorkOrderId()))
                 .toList();
-        // 演示：仅按第 8 道工序完成量判定可提交质检数量，不要求前 7 道齐套
+        // 仅按第 8 道工序完成量判定可提交质检数量，不要求前 7 道齐套
         int finished = ProductionWorkshopCatalog.finalStageCompletedQty(workOrderDispatches, stepById);
         int planned = intVal(wo.getPlannedQuantity());
         if (planned > 0 && finished < planned) {
@@ -4276,7 +4276,7 @@ public class MesWorkflowService {
         }
         int customerId = intVal(customerIdObj);
         return CustomerCatalog.resolveName(
-                customerId,
+                customerId, userMapper.userList(), roleMapper.roleList(),
                 customerOrderMapper.customerOrderList(),
                 deliveryOrderMapper.deliveryList(),
                 afterSalesCaseMapper.afterSalesCaseList());

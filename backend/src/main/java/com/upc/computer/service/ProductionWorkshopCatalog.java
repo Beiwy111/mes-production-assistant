@@ -252,7 +252,7 @@ public final class ProductionWorkshopCatalog {
 
     /**
      * 末道工序（第 8 道）完成量：多车间并行时同工序产量累加。
-     * 演示场景下提交成品质检以此为准，不再要求前 7 道全部报工齐套。
+     * 提交成品质检以此为准，不再要求前 7 道全部报工齐套。
      */
     public static int finalStageCompletedQty(List<DispatchTask> dispatches, Map<Long, ProcessStep> stepById) {
         if (dispatches == null || dispatches.isEmpty()) {

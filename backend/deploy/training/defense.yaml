@@ -13,13 +13,13 @@ services:
     extends: {file: cloud.yaml, service: file-service}
   mes-a:
     environment: *remote
-    volumes: !override ["mes-a-logs:/var/log/mes"]
+    volumes: !override ["mes-a-logs:/var/log/mes", "${TRAINING_CONFIG_DIR}/monitor-data:/run/mes-monitor:ro"]
     depends_on:
       inventory-query: {condition: service_healthy}
       file-service: {condition: service_healthy}
   mes-b:
     environment: *remote
-    volumes: !override ["mes-b-logs:/var/log/mes"]
+    volumes: !override ["mes-b-logs:/var/log/mes", "${TRAINING_CONFIG_DIR}/monitor-data:/run/mes-monitor:ro"]
     depends_on:
       inventory-query: {condition: service_healthy}
       file-service: {condition: service_healthy}

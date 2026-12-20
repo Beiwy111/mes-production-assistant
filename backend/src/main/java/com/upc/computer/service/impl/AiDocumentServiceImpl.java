@@ -63,7 +63,7 @@ public class AiDocumentServiceImpl implements AiDocumentService {
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         String ext = originalName.contains(".") ? originalName.substring(originalName.lastIndexOf('.') + 1) : "";
         if (!ALLOWED_EXTS.contains(ext)) {
-            throw new BusinessException("当前演示版仅支持图片格式（jpg、jpeg、png），不支持：" + (ext.isEmpty() ? "未知格式" : ext));
+            throw new BusinessException("当前仅支持图片格式（jpg、jpeg、png），不支持：" + (ext.isEmpty() ? "未知格式" : ext));
         }
 
         if (aiProperties.isMock()) {
@@ -196,7 +196,7 @@ public class AiDocumentServiceImpl implements AiDocumentService {
         AiDocumentParseResult result = new AiDocumentParseResult();
         result.setSupplierName("华东机电供应商（Mock）");
         result.setPaymentMethod("月结30天");
-        result.setRawText("【Mock数据】ai.mock=true 时返回演示数据，不调用真实AI接口");
+        result.setRawText("当前为离线测试模式，识别结果来自预设数据，未调用 AI 接口。");
         result.setRawJson("{\"mock\":true}");
 
         List<AiDocumentItemDTO> items = new ArrayList<>();

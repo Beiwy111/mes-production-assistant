@@ -38,6 +38,36 @@ public class InboxRepository {
             });
         }catch(java.io.IOException|java.security.NoSuchAlgorithmException e){throw new IllegalArgumentException("Invalid event JSON",e);}
     }
+    private static final String PLAN_SCOPE = """
+            receiver_role='MANAGER' AND receiver_username='' AND event_type='production.plan.submitted'
+            """;
+
+    // Shared role inbox. Record the first explicit open without changing other managers' unread state.
+    public void openPlan(long id) {
+        db.update("""
+                UPDATE notification_inbox
+                SET notification_metadata=JSON_SET(COALESCE(notification_metadata,'{}'), '$.managerOpenedAt', ?)
+                WHERE notification_id=? AND JSON_EXTRACT(notification_metadata,'$.managerOpenedAt') IS NULL AND
+                """ + PLAN_SCOPE, System.currentTimeMillis(), id);
+    }
+
+    public List<Map<String,Object>> planReceipts(List<String> ids) {
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        return db.query("""
+                SELECT i.event_id, i.notification_id, i.aggregate_id, e.received_at,
+                       JSON_EXTRACT(i.notification_metadata,'$.managerOpenedAt') AS opened_at
+                FROM notification_inbox i JOIN notification_event e ON i.event_id=e.event_id
+                WHERE i.event_id IN (""" + placeholders + ") AND " + PLAN_SCOPE, (rs,n) -> {
+            Map<String,Object> receipt = new LinkedHashMap<>();
+            receipt.put("eventId", rs.getString("event_id"));
+            receipt.put("planNo", rs.getString("aggregate_id"));
+            receipt.put("notificationId", "T-" + rs.getLong("notification_id"));
+            receipt.put("receivedAt", rs.getTimestamp("received_at").getTime());
+            receipt.put("openedAt", rs.getObject("opened_at") == null ? null : rs.getLong("opened_at"));
+            return receipt;
+        }, ids.toArray());
+    }
+
     private static String text(com.fasterxml.jackson.databind.JsonNode object,String key,int max){
         var value=object.path(key);if(!value.isTextual()||value.asText().isBlank()||value.asText().length()>max)throw new IllegalArgumentException("Invalid event field: "+key);return value.asText();
     }

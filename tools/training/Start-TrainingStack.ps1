@@ -12,6 +12,7 @@ if($Defense -or (Test-Path -LiteralPath "$trainingRoot/defense-private.env")){
     if($Release){$options+=@('--release',$Release)}
     python "$PSScriptRoot/start-defense.py" @options
     if($LASTEXITCODE){throw 'Defense readiness failed. Check the named service before presenting.'}
+    Start-Process -WindowStyle Hidden -FilePath python -ArgumentList @("`"$PSScriptRoot/monitor-sampler.py`"", '--stage', "`"$trainingRoot`"")
     return
 }
 if($WithGraphSync){$arguments+=@('-f',"$repositoryRoot/backend/deploy/training/graph-sync.yaml")}

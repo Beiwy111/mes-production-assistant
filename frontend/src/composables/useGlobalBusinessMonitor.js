@@ -86,6 +86,8 @@ export function useGlobalBusinessMonitor() {
       return {
         type: isInbound ? NOTIF_TYPE.QUALITY : NOTIF_TYPE.SYSTEM,
         sourceKey: `system-notification:${n.notificationId}:${username}`,
+        planReceipt: user.roleKey === 'manager' && n.businessType === 'production.plan.submitted'
+          && /^T-\d+$/.test(n.notificationId) ? n.notificationId.slice(2) : null,
         title: n.title || '系统业务提醒',
         content: n.content || '',
         from: n.businessType === 'AI_GLOBAL_ACTION'
@@ -99,7 +101,7 @@ export function useGlobalBusinessMonitor() {
 
   async function poll() {
     try {
-      // 仓储/质检等角色的业务通知必须用登录账号；admin 演示操作员映射仅用于操作员专属接口
+      // 仓储/质检等角色的业务通知必须用登录账号；管理员的操作员映射仅用于操作员专属接口
       const loginUsername = String(user.userInfo?.username || '').trim()
       const [alarmRes, dispatchRes, systemRes] = await Promise.all([
         fetchAlarmViews(),

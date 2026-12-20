@@ -1,5 +1,17 @@
 # 核心生产流程隔离验收工具
 
+## 答辩终端
+
+在项目根目录执行 `python tools/training/show-training.py --follow`，然后在浏览器操作 28090。
+终端从两台应用、通知服务和同步任务中筛选演示日志，Ctrl+C 停止跟随。
+使用 `--recent` 可回看五分钟。两种模式都只读日志，默认用 `tmp/all-training-stage.txt` 定位本地配置，
+也可传入 `--stage`。省略这两种模式会主动发起只读业务查询。
+
+故障注入工具 `notification-fault-audit.py` 会停服务并修改测试库，只在隔离副本执行。
+使用该工具的 Python 环境需安装 `python -m pip install pymysql pika==1.3.2`。
+演练通过后，用本轮随机标识和两条原始消息内容共同核对，验证重放收件后再确认对应的死信。
+核对失败时保留死信，先检查失败原因，禁止整队清空。
+
 ## 指挥中心实时刷新
 
 主管或管理员打开 `/production/command-center`。前端构建启用 `VITE_TRAINING_REALTIME=true`，后端启用 `mes.training.events.enabled` 和 `mes.training.realtime.enabled`，并配置实训 RabbitMQ 与前端允许来源。大屏复用应用的业务 WebSocket，收到提交事件、重连成功或切回页面时读取授权快照。可见页面每 30 秒也会刷新。四个今日指标按上海日期统计派工单、报工记录、判为合格的检验单和成品入库流水。

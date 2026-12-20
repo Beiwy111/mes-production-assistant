@@ -43,6 +43,12 @@ public class RequestTraceFilter extends OncePerRequestFilter {
                     request.getMethod(),path.substring(0,Math.min(180,path.length())),failed?500:response.getStatus(),
                     (System.nanoTime()-start)/1_000_000,instance,business,dbId!=null&&dbId.matches("[0-9]{1,10}")?dbId:"-",
                     "true".equals(request.getHeader("X-MES-Primary")),System.currentTimeMillis());
+            if(!request.isAsyncStarted() && request.getAttribute("mes.teaching.done")==null){
+                request.setAttribute("mes.teaching.done",Boolean.TRUE);
+                TeachingLog.request(path, instance, business, start,
+                        Boolean.TRUE.equals(request.getAttribute("mes.session.verified")),
+                        "true".equalsIgnoreCase(request.getHeader("X-MES-Primary")));
+            }
             if(previous==null)MDC.remove("traceId");else MDC.put("traceId",previous);
         }
     }

@@ -12,6 +12,19 @@ public interface ProcessRouteMapper {
     @Select("SELECT route_id, material_id, route_code, route_name, version_no, status, created_by, created_at, updated_at FROM process_route")
     public ArrayList<ProcessRoute> routeList();
 
+    // Match the original case-sensitive substring filters, including literal % and _.
+    @Select("""
+        SELECT r.route_id, r.material_id, r.route_code, r.route_name, r.version_no,
+               r.status, r.created_by, r.created_at, r.updated_at
+        FROM process_route r LEFT JOIN material m ON m.material_id = r.material_id
+        WHERE LOCATE(CAST(#{code} AS BINARY), COALESCE(r.route_code, '')) > 0
+          AND LOCATE(CAST(#{name} AS BINARY), COALESCE(r.route_name, '')) > 0
+          AND LOCATE(CAST(#{material} AS BINARY), COALESCE(m.material_name, '')) > 0
+        ORDER BY r.route_id
+        """)
+    java.util.List<ProcessRoute> search(@Param("code") String code, @Param("name") String name,
+                                        @Param("material") String material);
+
     // 根据主键查询工艺路线
     @Select("SELECT route_id, material_id, route_code, route_name, version_no, status, created_by, created_at, updated_at FROM process_route WHERE route_id = #{routeId}")
     public ProcessRoute getRouteById(Long routeId);

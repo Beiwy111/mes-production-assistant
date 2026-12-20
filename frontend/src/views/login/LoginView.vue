@@ -66,8 +66,6 @@
           <a @click.prevent="$router.push('/')">返回首页</a>
           <span class="auth-panel__sep">|</span>
           <a @click.prevent="$router.push('/register')">注册账号</a>
-          <span class="auth-panel__sep">|</span>
-          <a @click.prevent="fillDemo">示例账号</a>
         </div>
       </div>
     </div>
@@ -100,12 +98,6 @@ const form = reactive({
   username: '',
   password: ''
 })
-
-function fillDemo() {
-  form.username = 'li_manager'
-  form.password = '123456'
-  ElMessage.info('已填入示例账号 li_manager，点击登录即可')
-}
 
 function faceLoggedIn() {
   ElMessage.success('人脸登录成功')

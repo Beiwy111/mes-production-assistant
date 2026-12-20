@@ -17,9 +17,16 @@ public class ProductionProcessController {
     @Autowired
     private ProductionProcessService productionProcessService;
 
+    @org.springframework.beans.factory.annotation.Value("${mes.training.cache.enabled:false}")
+    private boolean routeCache;
+
     @GetMapping("/snapshot")
     public Result<Object> snapshot() {
-        return Result.success(productionProcessService.snapshot());
+        var data = productionProcessService.snapshot();
+        if (!routeCache) return Result.success(data);
+        var snapshot = new java.util.LinkedHashMap<>(data);
+        snapshot.put("routeCache", true);
+        return Result.success(snapshot);
     }
 
     @PostMapping("/routes")

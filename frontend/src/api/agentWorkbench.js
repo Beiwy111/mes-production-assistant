@@ -77,6 +77,12 @@ export async function cancelWorkbenchRun(token, runId) {
   )
 }
 export async function streamWorkbench(token, input, { onEvent, signal } = {}) {
+  // Notify other tabs only that the authenticated gateway snapshot changed.
+  // Run IDs, questions, results and credentials never enter this channel.
+  let progress
+  try {
+    if (typeof BroadcastChannel === 'function') progress = new BroadcastChannel('mes-workbench-progress')
+  } catch { /* Monitoring is optional. */ }
   let runId = null,
     cancelSent = false
   const cancel = () => {
@@ -106,6 +112,7 @@ export async function streamWorkbench(token, input, { onEvent, signal } = {}) {
           if (signal?.aborted) cancel()
         }
         onEvent?.(event)
+        if (['run', 'workflow', 'agent', 'result'].includes(event.type)) progress?.postMessage('refresh')
       },
     })
   } catch (error) {
@@ -116,6 +123,8 @@ export async function streamWorkbench(token, input, { onEvent, signal } = {}) {
     throw error
   } finally {
     signal?.removeEventListener('abort', cancel)
+    progress?.postMessage('refresh')
+    progress?.close()
   }
 }
 

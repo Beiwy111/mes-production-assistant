@@ -4,6 +4,10 @@ export function fetchProcessSnapshot() {
   return request.get('/production/process/snapshot')
 }
 
+export function searchProcessRoutes(params) {
+  return request.get('/production/process/routes/search', { params })
+}
+
 export function saveProcessRoute(route, operator) {
   return request.post('/production/process/routes', route, {
     params: operator ? { operator } : {}

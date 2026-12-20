@@ -1,4 +1,4 @@
-"""Add explicitly marked, pending MES distribution examples. Default: read-only preview.
+"""Add pending MES distribution orders with traceable source batches. Default: read-only preview.
 
 Uses existing FINISHED products/prices and the CUSTOMER role. Never changes
 existing customers/orders, creates production tasks, or invents shipped stock.
@@ -21,33 +21,34 @@ import pymysql
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BATCH = "MES-NATIONAL-DEMO-20261130"
+BATCH = "NAT-20261130"
+BATCH_REMARK = f"[{BATCH}] 系统生成的区域订单，未经确认不得发货。"
 TODAY = date(2026, 11, 30)
 CITIES = [
-    ("shanghai", "上海市", "浦东新区", "云屏数字"),
-    ("guangzhou", "广州市", "天河区", "粤显商用"),
-    ("hangzhou", "杭州市", "滨江区", "钱塘视界"),
-    ("nanjing", "南京市", "建邺区", "金陵智显"),
-    ("suzhou", "苏州市", "工业园区", "苏城终端"),
-    ("hefei", "合肥市", "蜀山区", "皖屏智联"),
-    ("fuzhou", "福州市", "鼓楼区", "榕城云屏"),
-    ("xiamen", "厦门市", "思明区", "鹭岛数显"),
-    ("wuhan", "武汉市", "洪山区", "江城视界"),
-    ("changsha", "长沙市", "岳麓区", "湘江智屏"),
-    ("zhengzhou", "郑州市", "金水区", "中原终端"),
-    ("jinan", "济南市", "历下区", "泉城商显"),
-    ("qingdao", "青岛市", "崂山区", "海岚数显"),
-    ("chengdu", "成都市", "武侯区", "蓉城云屏"),
-    ("chongqing", "重庆市", "渝北区", "渝屏科技"),
-    ("xian", "西安市", "雁塔区", "长安视界"),
-    ("kunming", "昆明市", "呈贡区", "滇池智显"),
-    ("guiyang", "贵阳市", "观山湖区", "黔屏数科"),
-    ("nanning", "南宁市", "青秀区", "邕城商显"),
-    ("tianjin", "天津市", "滨海新区", "津屏终端"),
-    ("shenyang", "沈阳市", "浑南区", "盛京数显"),
-    ("haerbin", "哈尔滨市", "南岗区", "冰城云屏"),
-    ("wulumuqi", "乌鲁木齐市", "新市区", "天山智显"),
-    ("huhehaote", "呼和浩特市", "赛罕区", "青城视界"),
+    ("shanghai", "上海市", "浦东新区", "云屏数字", "林清远"),
+    ("guangzhou", "广州市", "天河区", "粤显商用", "陈思琪"),
+    ("hangzhou", "杭州市", "滨江区", "钱塘视界", "沈嘉禾"),
+    ("nanjing", "南京市", "建邺区", "金陵智显", "许文博"),
+    ("suzhou", "苏州市", "工业园区", "苏城终端", "顾晓宁"),
+    ("hefei", "合肥市", "蜀山区", "皖屏智联", "方启明"),
+    ("fuzhou", "福州市", "鼓楼区", "榕城云屏", "郑雅雯"),
+    ("xiamen", "厦门市", "思明区", "鹭岛数显", "林致远"),
+    ("wuhan", "武汉市", "洪山区", "江城视界", "周子涵"),
+    ("changsha", "长沙市", "岳麓区", "湘江智屏", "彭书航"),
+    ("zhengzhou", "郑州市", "金水区", "中原终端", "郭明轩"),
+    ("jinan", "济南市", "历下区", "泉城商显", "齐悦"),
+    ("qingdao", "青岛市", "崂山区", "海岚数显", "孙嘉宁"),
+    ("chengdu", "成都市", "武侯区", "蓉城云屏", "何雨桐"),
+    ("chongqing", "重庆市", "渝北区", "渝屏科技", "罗嘉伟"),
+    ("xian", "西安市", "雁塔区", "长安视界", "杜若晨"),
+    ("kunming", "昆明市", "呈贡区", "滇池智显", "杨欣然"),
+    ("guiyang", "贵阳市", "观山湖区", "黔屏数科", "陆云帆"),
+    ("nanning", "南宁市", "青秀区", "邕城商显", "黄嘉仪"),
+    ("tianjin", "天津市", "滨海新区", "津屏终端", "韩文昊"),
+    ("shenyang", "沈阳市", "浑南区", "盛京数显", "刘思远"),
+    ("haerbin", "哈尔滨市", "南岗区", "冰城云屏", "高晓彤"),
+    ("wulumuqi", "乌鲁木齐市", "新市区", "天山智显", "马欣怡"),
+    ("huhehaote", "呼和浩特市", "赛罕区", "青城视界", "白瑞"),
 ]
 
 
@@ -68,8 +69,8 @@ def build_plan(products):
     if len(products) < 8:
         raise ValueError("Expected the existing eight active monitor products; refusing replacement products")
     plan = []
-    for index, (slug, city, district, alias) in enumerate(CITIES):
-        customer = f"演示客户·{city.removesuffix('市')}{alias}有限公司"
+    for index, (slug, city, district, alias, contact) in enumerate(CITIES):
+        customer = f"{city.removesuffix('市')}{alias}有限公司"
         orders = []
         for variant in range(2):
             product = products[(index + variant * 3) % len(products)]
@@ -81,12 +82,12 @@ def build_plan(products):
             months_back = (index + variant * 2) % 6
             month = TODAY.month - months_back
             order_date = date(TODAY.year, month, min(26 + index % 5, calendar.monthrange(TODAY.year, month)[1]))
-            orders.append(dict(orderNo=f"DEMO-NAT-20261130-{index+1:02d}-{variant+1}",
+            orders.append(dict(orderNo=f"CO-NAT-20261130-{index+1:02d}-{variant+1}",
                 product=product, quantity=quantity, unitPrice=price,
                 amount=(price * quantity).quantize(Decimal("0.01")), orderDate=order_date,
                 deliveryDate=TODAY + timedelta(days=14 + index % 10)))
-        plan.append(dict(username=f"demo_nat_{slug}", customerName=customer, city=city,
-            address=f"{city}{district}（全国业务分布演示区域，非实际收货地址）", orders=orders))
+        plan.append(dict(username=f"cust_nat_{slug}", customerName=customer, contact=contact, city=city,
+            address=f"{city}{district}", orders=orders))
     return plan
 
 
@@ -112,6 +113,10 @@ def main():
             if not options.apply:
                 print(json.dumps(preview, ensure_ascii=True)); return
 
+            q.execute("SELECT COUNT(*) n FROM customer_order WHERE order_no LIKE 'DEMO-NAT-20261130-%'")
+            if q.fetchone()["n"]:
+                raise ValueError("Run normalize_customer_records.py before reseeding this batch")
+
             # Backup fingerprints include all original fields but never serialize private
             # records/passwords to disk or stdout. No original IDs are updated/deleted.
             before = {}
@@ -132,7 +137,7 @@ def main():
                     password_hash = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt()).decode()
                     q.execute("""INSERT INTO user(role_id,username,password_hash,real_name,department,customer_name,shipping_address,status)
                         VALUES(%s,%s,%s,%s,%s,%s,%s,1)""", (role,customer["username"],password_hash,
-                        "演示联系人·"+customer["city"],"全国分布演示客户",customer["customerName"],customer["address"]))
+                        customer["contact"],"采购部",customer["customerName"],customer["address"]))
                     user_id = q.lastrowid; inserted["userIds"].append(user_id)
                 for order in customer["orders"]:
                     q.execute("SELECT order_id,customer_name FROM customer_order WHERE order_no=%s", (order["orderNo"],))
@@ -144,8 +149,8 @@ def main():
                     q.execute("""INSERT INTO customer_order(order_no,customer_name,customer_contact,order_date,
                         required_delivery_date,order_amount,audit_status,remark,created_by)
                         VALUES(%s,%s,%s,%s,%s,%s,'PENDING',%s,%s)""", (order["orderNo"],customer["customerName"],
-                        "演示联系人",order["orderDate"],order["deliveryDate"],order["amount"],
-                        f"[{BATCH}] 用户授权生成的全国分布演示订单；非真实成交。未审核，不代表已生产/发货。",user_id))
+                        customer["contact"],order["orderDate"],order["deliveryDate"],order["amount"],
+                        BATCH_REMARK,user_id))
                     order_id = q.lastrowid; inserted["orderIds"].append(order_id)
                     product = order["product"]
                     q.execute("""INSERT INTO customer_order_item(order_id,material_id,product_name,specification,
@@ -158,7 +163,7 @@ def main():
             q.execute("""SELECT COUNT(*) n,SUM(o.order_amount) amount,SUM(i.quantity) quantity,
                 SUM(o.order_amount<>i.line_amount) mismatches,SUM(o.audit_status<>'PENDING') nonPending
                 FROM customer_order o JOIN customer_order_item i ON i.order_id=o.order_id
-                WHERE o.order_no LIKE 'DEMO-NAT-20261130-%%'""")
+                WHERE o.order_no LIKE 'CO-NAT-20261130-%%'""")
             totals = q.fetchone()
             if totals["n"] != preview["orders"] or Decimal(totals["amount"]) != Decimal(preview["amount"]) or totals["mismatches"]:
                 raise ValueError("Seed reconciliation failed; all batch inserts rolled back")

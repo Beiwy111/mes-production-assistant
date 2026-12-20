@@ -1,4 +1,5 @@
 package com.upc.computer.modules.cache;
+import com.upc.computer.modules.observability.TeachingLog;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import java.util.function.Supplier;
@@ -25,6 +26,11 @@ public class ReferenceRevisionStore {
             T result=change.get();
             db.update("UPDATE mes_reference_revision SET revision=revision+1 WHERE ref_key='production-reference'");
             db.update("INSERT IGNORE INTO mes_cache_invalidation(cache_key) SELECT cache_key FROM mes_reference_cache_key WHERE revision<=?",previous);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() {
+                    TeachingLog.LOG.info("[MES][Memcached] 基础资料已提交 缓存版本 {} -> {} 旧版本失效",previous,previous+1);
+                }
+            });
             return result;
         });
     }
@@ -35,7 +41,9 @@ public class ReferenceRevisionStore {
                 try{cache.delete(key);db.update("DELETE FROM mes_cache_invalidation WHERE cache_key=?",key);db.update("DELETE FROM mes_reference_cache_key WHERE cache_key=?",key);done++;}
                 catch(java.io.IOException unavailable){db.update("UPDATE mes_cache_invalidation SET attempt_count=attempt_count+1,next_attempt_at=TIMESTAMPADD(SECOND,2,CURRENT_TIMESTAMP) WHERE cache_key=?",key);}
             }
-            db.update("DELETE FROM mes_reference_cache_key WHERE expires_at<CURRENT_TIMESTAMP");return done;
+            db.update("DELETE FROM mes_reference_cache_key WHERE expires_at<CURRENT_TIMESTAMP");
+            if (!keys.isEmpty()) TeachingLog.LOG.info("[MES][Memcached] 旧键清理 完成={} 待重试={}",done,keys.size()-done);
+            return done;
         });
     }
 }

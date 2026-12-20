@@ -1,9 +1,10 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { workflowCatalog } from './build/workflowCatalog.js'
+import { mesDevProxy } from './scripts/mesDevProxy.js'
 
 const localServices = {
   name: 'mes-local-services',
@@ -24,34 +25,22 @@ const localServices = {
   }
 }
 
-export default defineConfig({
-  plugins: [vue(), workflowCatalog(), localServices],
-  // NVL's official hierarchical SharedWorker imports this CommonJS dependency.
-  optimizeDeps: { include: ['bin-pack'] },
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-      '@picture': fileURLToPath(new URL('./picture', import.meta.url))
-    }
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      '/api/training/events': {
-        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8088',
-        ws: true,
-        rewrite: (path) => path.replace(/^\/api/, '')
-      },
-      '/api/assistant-workbench': {
-        target: process.env.VITE_ASSISTANT_PROXY_TARGET || 'http://127.0.0.1:18083',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, '')
-      },
-      '/api': {
-        target: process.env.VITE_API_PROXY_TARGET || 'http://localhost:8088',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, '')
+export default defineConfig(({ command, mode }) => {
+  const dev = mesDevProxy(mode, loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_'))
+  return {
+    plugins: [vue(), workflowCatalog(), !dev.shared && localServices],
+    define: command === 'serve' ? dev.define : {},
+    // NVL's official hierarchical SharedWorker imports this CommonJS dependency.
+    optimizeDeps: { include: ['bin-pack'] },
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+        '@picture': fileURLToPath(new URL('./picture', import.meta.url))
       }
+    },
+    server: {
+      port: 5173,
+      proxy: dev.proxy
     }
   }
 })

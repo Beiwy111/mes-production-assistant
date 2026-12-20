@@ -44,6 +44,8 @@ CREATE USER 'mes_training_replication'@'%' IDENTIFIED BY '{cfg['replicationPassw
 GRANT REPLICATION SLAVE ON *.* TO 'mes_training_replication'@'%';
 """
     (init/'20-training-users.sql').write_text(grants,encoding='utf8')
+    (init/'25-replication-demo.sql').write_bytes((root/'sql/training/007_replication_demo.sql').read_bytes())
+    (init/'26-replication-crud.sql').write_bytes((root/'sql/training/008_replication_crud.sql').read_bytes())
     runtime_sql=(root/'sql/training/003_core_task_persistence.sql').read_text(encoding='utf8')
     # JSON bytes encoded as hex: no shell interpolation or SQL string escaping.
     (init/'30-runtime-copy.sql').write_text('USE mes_training;\n'+runtime_sql+"\nINSERT INTO mes_core_runtime_state(state_key,state_version,state_json) VALUES ('core',0,CONVERT(0x"+runtime.hex()+" USING utf8mb4));\n",encoding='utf8')

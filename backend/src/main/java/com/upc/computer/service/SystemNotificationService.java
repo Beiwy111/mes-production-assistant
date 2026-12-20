@@ -98,7 +98,7 @@ public class SystemNotificationService {
         try {
             mapper.insert(row);
         } catch (Exception first) {
-            // 演示库可能未执行 aftersale_rca 脚本，表不存在时自动建表再写一次
+            // 数据库可能未执行 aftersale_rca 脚本，表不存在时自动建表再写一次
             try {
                 mapper.ensureTable();
                 mapper.insert(row);

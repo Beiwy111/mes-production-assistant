@@ -14,6 +14,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** HTTP boundary tests: an external workflow is the only substituted dependency. */
 class WorkbenchGatewayServerTest {
+    @Test void liveMonitorOnlyReturnsOwnProjectedRuns() throws Exception {
+        services.includeWorkflow=true;
+        assertTrue(json.readTree(request("GET","/runs/live","owner",null).body()).path("runs").isEmpty());
+        String response=request("POST","/runs/stream","owner",input("topology")).body();
+        String id=json.readTree(response.lines().findFirst().orElseThrow()).path("runId").asText();
+        var result=request("GET","/runs/live","owner",null);
+        assertEquals(200,result.statusCode());
+        var run=json.readTree(result.body()).path("runs").get(0);
+        assertEquals(id,run.path("runId").asText());
+        assertEquals("COMPLETED",run.path("status").asText());
+        assertTrue(run.path("events").size()>0);
+        assertFalse(run.has("sessionId")||run.has("partialText")||run.has("authorizationStamp"));
+        assertFalse(result.body().contains("\"evidence\""));
+        assertTrue(json.readTree(request("GET","/runs/live","other",null).body()).path("runs").isEmpty());
+    }
     @Test void multilineCollaborationReasonIsSafeDisplayText() throws Exception {
         services.includeWorkflow=true;services.collaborationReason="设备报警\n请核查\t运行参数";
         String response=request("POST","/runs/stream","owner",input("multiline-collaboration")).body();
@@ -28,6 +43,9 @@ class WorkbenchGatewayServerTest {
             var review=executor.submit(()->{String line;while((line=reader.readLine())!=null)
                 if(line.contains("AGENT_STARTED")&&line.contains("00000000-0000-0000-0000-000000000002"))return line;return null;});
             assertNotNull(review.get(2,TimeUnit.SECONDS));
+            var live=json.readTree(request("GET","/runs/live","owner",null).body()).path("runs").get(0);
+            assertEquals("RUNNING",live.path("status").asText());
+            assertTrue(live.path("tasks").size()>=2);
             assertEquals(1,services.release.getCount());
         } finally {services.release.countDown();executor.shutdownNow();}
     }

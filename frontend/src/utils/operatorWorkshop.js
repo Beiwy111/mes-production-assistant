@@ -11,7 +11,7 @@ export const PRIMARY_OPERATORS = {
   bracket: 'han_operator'
 }
 
-/** 系统管理员演示操作员模块时，映射为第 8 道工序（支架底座装配）主责账号 */
+/** 系统管理员进入操作员模块时，映射为第 8 道工序（支架底座装配）主责账号 */
 export const ADMIN_DEMO_OPERATOR = PRIMARY_OPERATORS.bracket
 
 /** 解析 MES 操作员 API 使用的登录名（admin → han_operator） */

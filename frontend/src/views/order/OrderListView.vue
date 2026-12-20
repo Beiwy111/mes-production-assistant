@@ -64,6 +64,7 @@
       <el-descriptions :column="2" border size="large" class="order-detail-dialog__desc">
         <el-descriptions-item label="订单号">{{ detailOrder.id }}</el-descriptions-item>
         <el-descriptions-item label="客户">{{ detailOrder.customerName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="联系人" :span="2">{{ detailOrder.customerContact || '—' }}</el-descriptions-item>
         <el-descriptions-item label="产品型号">{{ detailOrder.productModel || '—' }}</el-descriptions-item>
         <el-descriptions-item label="物料编码">{{ detailOrder.materialCode || '—' }}</el-descriptions-item>
         <el-descriptions-item label="面板类型">{{ detailOrder.panelType || '—' }}</el-descriptions-item>
@@ -71,7 +72,7 @@
         <el-descriptions-item label="单价">{{ formatMoney(detailOrder.unitPrice) }}</el-descriptions-item>
         <el-descriptions-item label="订单金额">{{ formatMoney(detailOrder.amount) }}</el-descriptions-item>
         <el-descriptions-item label="交付日期">{{ detailOrder.deliveryDate || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="销售员">{{ detailOrder.salesPerson || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="创建人">{{ detailOrder.salesPerson || '—' }}</el-descriptions-item>
         <el-descriptions-item label="规格" :span="2">{{ detailOrder.specification || '—' }}</el-descriptions-item>
         <el-descriptions-item label="创建时间">{{ detailOrder.createdAt || '—' }}</el-descriptions-item>
         <el-descriptions-item label="更新时间">{{ detailOrder.updatedAt || '—' }}</el-descriptions-item>
@@ -154,7 +155,7 @@ function resetForm() {
 
 const { keyword, statusFilter, filtered } = useMesFilter(
   computed(() => mes.orders),
-  ['id', 'customerName', 'productModel']
+  ['id', 'customerName', 'customerContact', 'productModel']
 )
 
 const statusItems = computed(() => [
@@ -171,7 +172,9 @@ function formatMoney(val) {
 
 function openDetail(row) {
   if (!row) return
-  detailOrder.value = row
+  detailOrder.value = row.customerContact === undefined
+    ? { ...row, customerContact: mes.customers.find(c => c.name === row.customerName)?.contact }
+    : row
   detailVisible.value = true
 }
 
@@ -186,7 +189,7 @@ async function create() {
   try {
     const customer = mes.customers.find((c) => c.id === form.customerId)
     await mes.createOrder(
-      { ...form, customerName: customer?.name || '' },
+      { ...form, customerName: customer?.name || '', receiverName: customer?.contact || '' },
       userStore.username,
       userStore.roleKey
     )

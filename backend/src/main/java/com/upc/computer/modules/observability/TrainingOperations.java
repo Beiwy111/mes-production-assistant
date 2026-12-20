@@ -28,6 +28,10 @@ public class TrainingOperations {
     @GetMapping("/training/operations")
     public Result<Map<String,Object>> operations() {
         requireAdmin();
-        return Result.success(metrics.collect());
+        var snapshot=metrics.collect();
+        TeachingLog.LOG.info("[MES][运行监控] 节点={} 主库={} 从库检查={} RabbitMQ={} 缓存={} WebSocket已认证={}",
+                snapshot.get("instanceId"),snapshot.get("primaryServerId"),snapshot.get("replica"),
+                snapshot.get("broker"),snapshot.get("cache"),snapshot.get("authenticatedWebsockets"));
+        return Result.success(snapshot);
     }
 }

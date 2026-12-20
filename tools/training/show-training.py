@@ -5,6 +5,7 @@ import getpass
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from datetime import datetime
 
@@ -13,6 +14,65 @@ import requests
 ROOT = Path(__file__).resolve().parents[2]
 API = "http://127.0.0.1:28090/api"
 HISTORY = {"production": "生产报工", "quality": "质检历史", "inventory": "库存流水"}
+
+
+def terminal_line(raw):
+    """Only show teaching events and selected fields from the graph worker."""
+    source, sep, line = raw.partition("|")
+    if not sep:
+        return
+    service = re.sub(r"-\d+$", "", source.strip())
+    stamp, _, line = line.strip().partition(" ")
+    if service == "graph-sync":
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(event, dict) or not isinstance(event.get("action"), str) or not re.fullmatch(r"[a-z._-]{1,40}", event["action"]):
+            return
+        message = "[Neo4j] 同步任务=" + event["action"]
+        if isinstance(event.get("changed"), bool):
+            message += " 图谱变更=" + ("是" if event["changed"] else "否")
+    elif service in {"mes-a", "mes-b", "notification-service"}:
+        prefix, tag, message = line.partition("[MES]")
+        if not tag or not prefix.endswith((" - ", " : ")):
+            return
+        trace = re.search(r"trace=([0-9a-f]{32})\b", prefix)
+        if trace:
+            message += " trace=" + trace[1][:12]
+    else:
+        return
+    try:
+        local = datetime.fromisoformat(stamp[:23] + "+00:00").astimezone()
+    except ValueError:
+        return
+    return f"{local:%H:%M:%S}.{local.microsecond // 1000:03} {service} {message.strip()}"
+
+
+def terminal(stage, follow):
+    if not stage:
+        stage = Path((ROOT / "tmp/all-training-stage.txt").read_text(encoding="utf-8-sig").splitlines()[0].strip())
+    deploy = ROOT / "backend/deploy/training"
+    command = ["docker", "compose", "-p", "mes-training-20261130", "--env-file", str(stage / "stack.env"),
+               "-f", str(deploy / "compose.yaml"), "-f", str(deploy / "graph-sync.yaml"),
+               "--profile", "apps", "--profile", "graph", "logs", "--no-color", "--timestamps",
+               "--since", "1s" if follow else "5m"]
+    if follow:
+        command.append("--follow")
+    print("MES 实时日志 · Ctrl+C 退出" if follow else "MES 最近 5 分钟", flush=True)
+    with subprocess.Popen(command + ["mes-a","mes-b","notification-service","graph-sync"],
+                          stdout=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
+        try:
+            # Compose can return the backlog in separate batches per container.
+            rows = process.stdout if follow else sorted(process.stdout, key=lambda row: row.partition("|")[2].lstrip()[:30])
+            for raw in rows:
+                line = terminal_line(raw)
+                if line:
+                    print(line, flush=True)
+            return process.wait()
+        except KeyboardInterrupt:
+            process.terminate()
+            return 0
 
 
 def database_status(stage):
@@ -104,7 +164,12 @@ def main():
     parser = argparse.ArgumentParser(description="本机实训读写分离演示，不执行写入或停库操作")
     parser.add_argument("--stage", type=Path, help="实训私有目录，指定后额外检查主从复制线程")
     parser.add_argument("--accounts", type=Path, default=ROOT / "tools/performance/jmeter/accounts.local.csv")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--follow", action="store_true", help="只跟随 Docker 实时日志，Ctrl+C 退出")
+    mode.add_argument("--recent", action="store_true", help="只显示过去 5 分钟的实训日志")
     args = parser.parse_args()
+    if args.follow or args.recent:
+        return terminal(args.stage, args.follow)
     print("MES 实训环境  |  读写分离检查  | ", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("两种方式都只查询。指定主库模拟刚提交后取最新值，不代表发生了一笔写入。")
     ok = True

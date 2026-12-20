@@ -216,7 +216,7 @@ final class InspectionTrace {
         if(facts.get("legacyBaseline") instanceof Map<?,?> baseline && "DEMO_SEED_REFERENCE".equals(baseline.get("kind"))){
             findings.add("项目初始化脚本 "+baseline.get("source")+" 描述的初始样例为抽检 "+quantity(baseline.get("sample_quantity"))
                 +" 件、合格 "+quantity(baseline.get("qualified_quantity"))+" 件、不合格 "+quantity(baseline.get("unqualified_quantity"))
-                +" 件。此来源为演示数据定义，未提供现场签字原件。");
+                +" 件。此来源为初始化脚本中的预设值，未提供现场签字原件。");
             if(baseline.get("items") instanceof List<?> list)for(Object obj:list){
                 if(!(obj instanceof Map<?,?> item))continue;
                 Object code=item.get("item_code");

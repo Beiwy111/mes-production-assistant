@@ -3,7 +3,7 @@
     <div class="home-section-inner">
       <h2 class="home-section-title">制造运营看板</h2>
       <p class="home-section-subtitle">
-        登录后按角色查看实时订单、计划、工单、质检与库存数据；首页仅展示系统能力，不展示演示数字。
+        登录后按角色查看实时订单、计划、工单、质检与库存数据。
       </p>
 
       <div class="ops-capability-grid">

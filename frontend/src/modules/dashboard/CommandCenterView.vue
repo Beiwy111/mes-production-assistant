@@ -89,7 +89,7 @@
         <span v-if="graphics==='unavailable'" title="当前浏览器未提供 WebGL 2">轻量模式</span>
         <button v-else @click="lightweight=!lightweight">{{ lightweight?'启用 3D':'切换轻量模式' }}</button>
       </div>
-      <div class="cc-data-status"><i :class="{'warning':error}"/>{{ error?'数据待同步':loading?'正在同步':'数据库业务记录' }}<span v-if="lastUpdated">{{ lastUpdated }}</span><span v-if="summary.trainingOrderCount">含 {{ summary.trainingOrderCount }} 条实训/演示订单</span></div>
+      <div class="cc-data-status"><i :class="{'warning':error}"/>{{ error?'数据待同步':loading?'正在同步':'数据库业务记录' }}<span v-if="lastUpdated">{{ lastUpdated }}</span></div>
       <div v-if="error" class="cc-alert" role="alert">{{ error }}<button @click="refresh">重新同步</button></div>
     </div>
   </section>

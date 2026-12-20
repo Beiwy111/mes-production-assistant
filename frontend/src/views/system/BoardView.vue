@@ -7,7 +7,7 @@
           <small>数据源：数据库实时快照 /mes/dashboard/snapshot</small>
         </div>
       </div>
-      <h1>{{ sceneMode ? '3D 车间实景模拟' : '生产综合看板' }}</h1>
+      <h1>{{ sceneMode ? '3D 车间视图' : '生产综合看板' }}</h1>
       <div class="kanban__meta">
         <span>{{ currentTime }}</span>
         <span :class="statusClass">系统 {{ snapshot.systemStatus }}</span>
@@ -22,7 +22,7 @@
       <section class="scene-panel scene-panel--full">
         <div class="scene-panel__head">
           <div>
-            <strong>3D 车间实景模拟</strong>
+            <strong>3D 车间视图</strong>
             <span>八道生产工序从左往右流水线排布，同工序内 2~3 个车间纵向并列</span>
           </div>
           <button type="button" class="back-btn" @click="sceneMode = false">返回综合看板</button>

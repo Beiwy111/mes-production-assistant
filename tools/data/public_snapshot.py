@@ -12,21 +12,37 @@ def allowed_target_database(name):return bool(re.fullmatch(r'mes_demo(?:_[a-zA-Z
 def region(value):
     value=str(value or '')
     match=re.match(r'^(.{1,12}?(?:省|自治区))?(.{1,12}?(?:市|自治州|地区))',value)
-    if match:return match.group(0)+'（演示区域）'
+    if match:return match.group(0)
     city=next((city for city in CITIES if city in value),None)
-    return city+'市（演示区域）' if city else '演示区域（未定位）'
+    return city+'市' if city else ''
+
+def person_alias(index):
+    surnames='陈李许林王孙徐张周黄刘孟杨蒋谢郭郑赵'
+    given='嘉树 清和 晓岚 明远 佳怡 一帆 静宜 瑞文 子涵 思齐 乐晨 锦程'.split()
+    group, offset=divmod(index,len(surnames))
+    return surnames[offset]+given[group%len(given)]+(str(group//len(given)) if group>=len(given) else '')
+
+def company_alias(index, supplier=False):
+    brands='澄明 启航 瑞森 北辰 锦川 云麓 知远 青禾 景行 恒锐 嘉禾 晨曦'.split()
+    sectors=('精密制造 电子材料 光电元件 电子科技' if supplier else '数字科技 信息技术 商用显示 视听设备 智能终端').split()
+    group, offset=divmod(index,len(brands))
+    return brands[offset]+sectors[group%len(sectors)]+(str(group//len(sectors)) if group>=len(sectors) else '')+'有限公司'
 
 class PublicDataPolicy:
     def __init__(self,users,customers,suppliers,demo_hash):
-        self.demo_hash=demo_hash;self.names={}
-        for index,name in enumerate(sorted({str(n) for n in customers if n})):self.names[name]=name if name.startswith('演示客户') else f'历史演示客户{index+1:03d}'
-        for index,name in enumerate(sorted({str(n) for n in suppliers if n})):self.names[name]=f'演示供应商{index+1:03d}'
+        self.demo_hash=demo_hash;self.names={};self.contacts={}
+        for index,name in enumerate(sorted({str(n) for n in customers if n})):
+            self.names[name]=company_alias(index)
+            self.contacts[name]=person_alias(len(users)+index)
+        for index,name in enumerate(sorted({str(n) for n in suppliers if n})):self.names[name]=company_alias(index,True)
         for index,user in enumerate(users):
             name=user.get('real_name')
-            if name and name not in self.names:self.names[str(name)]=f'演示人员{index+1:03d}'
+            if name and name not in self.names:self.names[str(name)]=person_alias(index)
+            if name and user.get('customer_name'):self.contacts[user['customer_name']]=self.names[name]
+        self.pattern=re.compile('|'.join(re.escape(n) for n in sorted(self.names,key=len,reverse=True))) if self.names else None
     def text(self,value):
-        for old,new in sorted(self.names.items(),key=lambda p:-len(p[0])):value=value.replace(old,new)
-        value=re.sub(r'(?<!\w)1[3-9]\d{9}(?!\w)','[演示联系方式]',value)
+        if self.pattern:value=self.pattern.sub(lambda m:self.names[m[0]],value)
+        value=re.sub(r'(?<!\w)1[3-9]\d{9}(?!\w)','[联系方式已隐藏]',value)
         value=re.sub(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}','demo@example.invalid',value)
         value=re.sub(r'\b(?:sk-|app-)[A-Za-z0-9_-]{20,}','[REMOVED]',value)
         return value
@@ -47,8 +63,10 @@ class PublicDataPolicy:
         result={key:self.value(key,value) for key,value in row.items()}
         if table=='user':
             result['username']=row['username'];result['password_hash']=self.demo_hash
+        if table=='customer_order' and 'customer_contact' in row:
+            result['customer_contact']=self.contacts.get(row.get('customer_name'),'')
         if table=='operation_log':
-            if 'operation_content' in result:result['operation_content']='演示操作记录（参数正文已移除）'
+            if 'operation_content' in result:result['operation_content']='操作记录（参数正文已移除）'
             if 'error_message' in result:result['error_message']=''
         if table=='material' and 'image_url' in result:result['image_url']=''
         return result

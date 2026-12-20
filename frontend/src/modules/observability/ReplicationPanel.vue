@@ -3,11 +3,14 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Database, RefreshCw, Search, ShieldCheck } from 'lucide-vue-next'
 import request from '@/utils/request'
 import { sampleRouting } from './replication.js'
+import ReplicationDemo from './ReplicationDemo.vue'
 
 const sample = ref(null)
 const busy = ref(false)
 const error = ref('')
 const controller = new AbortController()
+let retryTimer
+const retryPending = ref(false)
 const total = computed(() => sample.value?.rows.length ?? 0)
 const hits = computed(() => sample.value?.rows.filter(row => row.normal.route === 'replica').length ?? 0)
 const syncText = computed(() => {
@@ -16,42 +19,47 @@ const syncText = computed(() => {
 })
 const summary = computed(() => {
   const other = total.value - hits.value
-  if (!sample.value.caughtUp) return '采样时未确认从库已追平，请稍后重新检测。'
-  if (other) return other + ' 次普通查询走了主库。刚登录或提交业务后可能优先读主库，等 5 秒再检测。'
-  return '历史查询由从库分担，刚提交业务时优先从主库读取最新数据。'
+  if (retryPending.value) return '5 秒后自动复测'
+  if (!sample.value.caughtUp) return '从库未确认追平'
+  return other ? '普通查询命中主库 ' + other + ' 次' : ''
 })
 
-async function refresh() {
+async function refresh(allowRetry = false) {
   if (busy.value) return
+  clearTimeout(retryTimer)
+  retryPending.value = false
   busy.value = true
   sample.value = null
   error.value = ''
   try {
     sample.value = await sampleRouting(request, controller.signal)
+    if (allowRetry && !controller.signal.aborted && sample.value.consistent &&
+        sample.value.caughtUp && hits.value < total.value) {
+      retryPending.value = true
+      retryTimer = setTimeout(() => refresh(), 5000)
+    }
   } catch {
     if (!controller.signal.aborted) error.value = '未取得完整的读库结果，请检查管理员权限及主从服务后重新检测。'
   } finally {
     busy.value = false
   }
 }
-onMounted(refresh)
-onUnmounted(() => controller.abort())
+onMounted(() => refresh(true))
+onUnmounted(() => { clearTimeout(retryTimer); controller.abort() })
 </script>
 
 <template>
   <div class="replication">
+    <ReplicationDemo />
     <section>
       <header>
-        <div>
-          <h3>读写分离演示</h3>
-          <p>主库负责写入，从库分担历史查询。本次只读，不修改业务数据。</p>
-        </div>
+        <h3>查询路由</h3>
         <div class="actions">
           <template v-if="sample">
             <span class="sync" :class="{ warning: !sample.caughtUp }">{{ syncText }}</span>
             <time v-if="sample.time" title="GTID 检查时间">{{ new Date(sample.time).toLocaleTimeString('zh-CN', { hour12: false }) }}</time>
           </template>
-          <el-button type="primary" :loading="busy" @click="refresh">
+          <el-button :loading="busy" @click="refresh()">
             <RefreshCw v-if="!busy" :size="15" />{{ busy ? '检测中' : '重新检测' }}
           </el-button>
         </div>
@@ -64,10 +72,10 @@ onUnmounted(() => controller.abort())
       <template v-else-if="sample">
         <div class="diagram">
           <div class="source">
-            <Search /><div><strong>普通查询</strong><small>系统自动选库</small></div>
+            <Search /><div><strong>普通查询</strong></div>
           </div>
           <div class="source">
-            <ShieldCheck /><div><strong>指定主库查询</strong><small>要求读取最新数据</small></div>
+            <ShieldCheck /><div><strong>指定主库查询</strong></div>
           </div>
           <div class="links" aria-hidden="true">
             <svg viewBox="0 0 300 160" preserveAspectRatio="none">
@@ -80,24 +88,24 @@ onUnmounted(() => controller.abort())
             <span class="primary">{{ total }} 次</span>
           </div>
           <div class="target replica" :class="{ idle: !hits }">
-            <Database /><div><small>从库</small><strong>{{ hits ? 'MySQL ' + sample.replicas.join(' / ') : '本轮未命中' }}</strong></div>
+            <Database /><div>从库 <strong>{{ hits ? 'MySQL ' + sample.replicas.join(' / ') : '本轮未命中' }}</strong></div>
           </div>
           <div class="target primary">
-            <Database /><div><small>主库</small><strong>MySQL {{ sample.primary }}</strong></div>
+            <Database /><div>主库 <strong>MySQL {{ sample.primary }}</strong></div>
           </div>
         </div>
         <footer aria-live="polite">
-          <b :class="{ warning: hits < total || !sample.caughtUp }">普通查询命中从库 {{ hits }} / {{ total }} 次</b>
-          <span>{{ summary }}</span>
+          <b :class="{ warning: hits < total || !sample.caughtUp }">从库命中 {{ hits }} / {{ total }}</b>
+          <span v-if="summary">{{ summary }}</span>
         </footer>
       </template>
     </section>
 
     <section v-if="sample" class="results">
-      <h3>同一业务，两次查询</h3>
+      <h3>业务查询对照</h3>
       <div class="scroll">
         <table>
-          <thead><tr><th>查询内容</th><th>普通查询</th><th>指定主库查询</th><th>条数对照</th></tr></thead>
+          <thead><tr><th>查询内容</th><th>普通查询</th><th>指定主库查询</th><th>返回条数</th></tr></thead>
           <tbody>
             <tr v-for="row in sample.rows" :key="row.kind">
               <th scope="row">{{ row.label }}</th>
@@ -106,65 +114,63 @@ onUnmounted(() => controller.abort())
                 {{ read.count }} 条 <small v-if="read.node">· {{ read.node }}</small>
               </td>
               <td :class="{ warning: row.normal.count !== row.fresh.count }">
-                {{ row.normal.count === row.fresh.count ? '条数相同' : '条数不同' }}
+                {{ row.normal.count === row.fresh.count ? '一致' : '不一致' }}
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p>数据库编号来自查询时的 <code>@@server_id</code>，mes-a、mes-b 是应用节点。每次最多返回 100 条，主从是否追平以 GTID 检查为准。</p>
     </section>
   </div>
 </template>
 
 <style scoped>
-.replication { --green: #008572; }
-section { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: 0 2px 6px #20457008; }
 header, .actions, .source, .target, footer { display: flex; align-items: center; gap: 12px; }
-header, footer { flex-wrap: wrap; padding: 12px 20px; }
+header, footer { flex-wrap: wrap; padding: 14px 20px; }
+.actions, footer { font-size: 13px; color: var(--muted); }
 header { justify-content: space-between; }
 h3, p { margin: 0; }
-h3 { font-size: 17px; }
 p, small, time { color: var(--muted); font-size: 13px; }
 .actions :deep(svg) { margin-right: 6px; }
-.sync, footer b { font-weight: 600; color: var(--green); }
+.sync, footer b { font-weight: 500; color: var(--green); }
 .warning { color: #a1500d; }
 .notice { padding: 42px 16px; text-align: center; }
 .diagram {
   display: grid;
-  grid-template-columns: 29% 42% 29%;
-  grid-template-rows: repeat(2, 84px);
+  grid-template-columns: 28% 44% 28%;
+  grid-template-rows: repeat(2, 56px);
   align-items: center;
-  background: radial-gradient(#dbe5f1 0.9px, transparent 1px) 0 0 / 18px 18px, #f8fbff;
-  padding: 10px 8%;
+  padding: 10px 7%;
+  background: var(--surface);
   border-block: 1px solid var(--line);
 }
-.source, .target { padding: 9px 16px; background: white; border: 1px solid var(--line); border-radius: 10px; }
+.source, .target { padding: 9px 16px; background: white; border: 1px solid var(--line); border-radius: 6px; }
 .source { grid-column: 1; }
-.target { grid-column: 3; border-color: currentColor; }
+.target { grid-column: 3; }
+.target strong { margin-left: 6px; }
+.source svg, .target svg { width: 17px; height: 17px; }
 .target.replica { grid-row: 1; }
 .target.primary { grid-row: 2; }
-.diagram strong { font-size: 17px; display: block; }
+.diagram strong { font-size: 14px; }
 .diagram svg { flex-shrink: 0; }
 .replica { color: var(--green); }
 .primary { color: var(--blue); }
 .idle { color: var(--muted); border: 1px dashed #b6c4d1; }
 .links { position: relative; grid-area: 1 / 2 / 3 / 3; height: 100%; }
 .links svg { width: 100%; height: 100%; fill: none; }
-.links path { stroke: currentColor; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.links path { stroke: currentColor; stroke-width: 1.25; vector-effect: non-scaling-stroke; }
 .links span {
   position: absolute; top: 25%; left: 50%; transform: translate(-50%, -50%);
-  background: #fff; padding: 2px 12px; font-weight: 600; border-radius: 14px;
-  border: 1px solid currentColor; white-space: nowrap;
+  background: var(--surface); padding: 0 12px; font-size: 13px; white-space: nowrap;
 }
 .links span.primary { top: 75%; }
 .links span.split { top: 50%; }
-.results { padding: 14px 20px; margin-top: 14px; }
+.results { padding: 14px 20px; margin-top: 16px; }
 .scroll { overflow-x: auto; }
-table { width: 100%; text-align: left; border-collapse: collapse; margin: 10px 0; white-space: nowrap; }
+table { width: 100%; text-align: left; border-collapse: collapse; margin: 12px 0 0; font-size: 13px; white-space: nowrap; }
 td, th { padding: 9px 14px; border-bottom: 1px solid #e7edf3; }
 thead { background: #f6f9fc; color: #51657b; }
-th { font-weight: 600; }
+tbody tr:last-child > * { border-bottom: 0; }
 td b { border-radius: 5px; background: #edf4ff; padding: 3px 8px; margin-right: 8px; }
 td b.replica { background: #e6f7f1; }
 @media (prefers-reduced-motion: no-preference) {
@@ -178,7 +184,7 @@ td b.replica { background: #e6f7f1; }
 }
 @media (max-height: 800px) and (min-width: 761px) {
   header, footer { padding-block: 8px; }
-  .diagram { grid-template-rows: repeat(2, 72px); padding-block: 6px; }
+  .diagram { grid-template-rows: repeat(2, 50px); padding-block: 6px; }
   .source, .target { padding-block: 6px; }
   .results { margin-top: 12px; padding-block: 10px; }
   table { margin-block: 6px; }
@@ -187,7 +193,7 @@ td b.replica { background: #e6f7f1; }
 @media (max-width: 760px) {
   header, footer, .results { padding: 10px; }
   .diagram { grid-template-columns: 39% 22% 39%; }
-  .diagram strong { font-size: 14px; }
+  .diagram strong { display: block; font-size: 13px; margin: 0; }
   .source svg, .target svg, td small { display: none; }
   .links span { font-size: 12px; padding: 1px 5px; }
   .actions { flex-wrap: wrap; gap: 6px; }

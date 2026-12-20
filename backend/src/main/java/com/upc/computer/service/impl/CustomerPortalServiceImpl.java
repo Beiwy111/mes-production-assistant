@@ -21,6 +21,7 @@ import com.upc.computer.service.CustomerPortalService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -183,6 +184,7 @@ public class CustomerPortalServiceImpl implements CustomerPortalService {
     }
 
     @Override
+    @Transactional
     public Map<String, Object> createOrder(LoginResponse session, CustomerCreateOrderRequest request) {
         String customerName = resolveCustomerName(session);
         if (request == null || request.getMaterialId() == null) {

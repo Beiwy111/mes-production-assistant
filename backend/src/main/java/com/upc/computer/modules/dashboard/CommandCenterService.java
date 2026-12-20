@@ -67,7 +67,8 @@ public class CommandCenterService {
         for(var o:orders) {
             if(EXCLUDED.contains(str(o.get("status")).toUpperCase(Locale.ROOT))) continue;
             String customer=str(o.get("customerName")); if(!customer.isEmpty())customers.add(customer);
-            if(customer.contains("实训") || customer.contains("演示") || str(o.get("orderNo")).toUpperCase(Locale.ROOT).startsWith("DEMO")) training++;
+            if (number(o.get("generatedBatch")) == 1 || customer.startsWith("实训客户")
+                || str(o.get("orderNo")).startsWith("DEMO-NAT-")) training++;
             var ds=byOrder.getOrDefault(str(o.get("orderId")),List.of());
             BusinessGeography.Region region=null;
             for(var d:ds) {

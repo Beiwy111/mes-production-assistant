@@ -19,7 +19,7 @@
               </div>
               <div class="empty-table-block">
                 <div class="block-head">生产工单 / 质检 / 库存</div>
-                <p class="empty-hint">登录系统后展示来自数据库的实时业务记录，此处不预置演示数据。</p>
+                <p class="empty-hint">登录后可查看工单进度、质检结果和库存明细。</p>
               </div>
             </div>
           </div>

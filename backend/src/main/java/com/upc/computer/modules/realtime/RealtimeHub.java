@@ -1,4 +1,5 @@
 package com.upc.computer.modules.realtime;
+import com.upc.computer.modules.observability.TeachingLog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.upc.computer.common.JwtUtil;
 import com.upc.computer.dto.LoginResponse;
@@ -13,7 +14,9 @@ public class RealtimeHub extends TextWebSocketHandler implements AutoCloseable {
     private final JwtUtil jwt;private final AuthService auth;private final ObjectMapper json;private final String instance;
     private final ConcurrentMap<String,Client> clients=new ConcurrentHashMap<>();
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor(r->{var t=new Thread(r,"mes-realtime-auth");t.setDaemon(true);return t;});
+    java.util.function.Supplier<List<Map<String,Object>>> latest = List::of;
     private static class Client {
+        long lastReplay;
         final WebSocketSession session;final long opened=System.currentTimeMillis();String token;LoginResponse actor;
         final Set<String> seen=new LinkedHashSet<>();Client(WebSocketSession session){this.session=session;}
     }
@@ -31,6 +34,16 @@ public class RealtimeHub extends TextWebSocketHandler implements AutoCloseable {
                     if(!type.equals("authenticate")||input.size()!=2)throw new IllegalArgumentException();String token=input.path("token").asText();
                     if(token.isBlank()||token.length()>4096||!jwt.validateToken(token))throw new IllegalArgumentException();var actor=auth.getLoginSession(token);
                     if(actor==null||actor.getUserId()==null||actor.getRoleCode()==null||actor.getUsername()==null)throw new IllegalArgumentException();client.actor=actor;client.token=token;send(client,Map.of("type","ready","instanceId",instance));
+                    TeachingLog.LOG.info("[MES][WebSocket] 已认证 节点={} 在线={}",instance,authenticatedConnections());
+                }else if(type.equals("replay") && input.size()==1 &&
+                        "ADMIN".equalsIgnoreCase(client.actor.getRoleCode()) && active(client)){
+                    long now=System.currentTimeMillis();
+                    if(now-client.lastReplay>=1500){
+                        client.lastReplay=now;
+                        var rows=latest.get();
+                        send(client,Map.of("type","history.replay","rows",rows));
+                        TeachingLog.LOG.info("[MES][WebSocket] 历史回放已发送 节点={} 条数={}",instance,rows.size());
+                    }
                 }else if(!type.equals("pong")||input.size()!=1)throw new IllegalArgumentException();
             }
         }catch(Exception rejected){disconnect(client);}
@@ -52,12 +65,14 @@ public class RealtimeHub extends TextWebSocketHandler implements AutoCloseable {
     }
     public void broadcast(BusinessEvent event){
         if(event==null||event.eventId()==null||!event.eventId().matches("[a-f0-9-]{36}")||event.aggregateId()==null||event.aggregateId().length()>160||event.eventType()==null||!event.eventType().matches("[a-z.]{1,80}"))return;
+        int delivered=0;
         for(Client client:clients.values())synchronized(client){
             if(client.actor==null)continue;if(!active(client)){disconnect(client);continue;}
             if(!visible(event,client.actor)||!client.seen.add(event.eventId()))continue;
             if(client.seen.size()>1024){var first=client.seen.iterator();first.next();first.remove();}
-            try{send(client,Map.of("type","business.changed","eventId",event.eventId(),"eventType",event.eventType(),"aggregateId",event.aggregateId(),"occurredAt",event.occurredAt(),"traceId",event.traceId()));}catch(Exception failed){disconnect(client);}
+            try{send(client,Map.of("type","business.changed","eventId",event.eventId(),"eventType",event.eventType(),"aggregateId",event.aggregateId(),"occurredAt",event.occurredAt(),"traceId",event.traceId()));delivered++;}catch(Exception failed){disconnect(client);}
         }
+        TeachingLog.LOG.info("[MES][WebSocket] 节点={} 事件={} 类型={} 发送成功连接数={}",instance,event.eventId(),event.eventType(),delivered);
     }
     private void tick(){
         for(Client client:clients.values())synchronized(client){

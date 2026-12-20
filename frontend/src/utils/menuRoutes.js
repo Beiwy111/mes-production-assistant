@@ -568,6 +568,11 @@ function ensureSystemGroup(menus) {
       menuId: 902, menuName: '分布式运行监控', path: '/system/distributed'
     })
   }
+  for (const [menuId,menuName,path] of [[903,'运行监控','/system/operations'],[904,'公共组件复用','/system/components']]) {
+    const existing = system.children.find(item => item.path === path)
+    if (existing) existing.menuName = menuName
+    else system.children.push({ menuId, menuName, path })
+  }
   return system
 }
 

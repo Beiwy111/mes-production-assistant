@@ -3,6 +3,8 @@ x-logging: &bounded-logs
   driver: json-file
   options: {max-size: "10m", max-file: "3"}
 x-mes-environment: &mes-environment
+  # Local Nginx and Vite share the same authenticated WebSocket. The cloud overlay supplies its HTTPS origin.
+  MES_PUBLIC_ORIGIN: "${MES_PUBLIC_ORIGIN:-http://127.0.0.1:28090,http://localhost:28090,http://localhost:5173,http://127.0.0.1:5173}"
   MYSQL_PRIMARY_URL: "jdbc:mysql://mysql-primary:3306/mes_training?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
   MYSQL_APP_USER: mes_training_app
   MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD}
@@ -89,7 +91,7 @@ services:
   notification-service:
     logging: *bounded-logs
     profiles: [apps]
-    image: mes-training-notification:20261130
+    image: mes-training-notification:${TRAINING_NOTIFICATION_RELEASE:-20261130}
     environment:
       PORT: 8092
       NOTIFICATION_JDBC_URL: "jdbc:mysql://mysql-primary:3306/mes_notifications?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
@@ -182,7 +184,7 @@ services:
   assistant-gateway:
     profiles: [assistant]
     logging: *bounded-logs
-    image: mes-training-core:20261130
+    image: mes-training-core:${TRAINING_ASSISTANT_RELEASE:-20261130}
     entrypoint: ["java", "-Dloader.main=com.upc.computer.assistant.v2.runtime.TrainingAssistantMain", "-cp", "/app/app.jar", "org.springframework.boot.loader.launch.PropertiesLauncher"]
     env_file:
       - {path: "${TRAINING_CONFIG_DIR}/assistant-gateway.env", required: false}

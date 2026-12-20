@@ -1,0 +1,78 @@
+/* Keep the workspace typography and Element Plus overrides local to this route. */
+#app .layout-container:has(.layout-main > .distributed) {
+  --font-sans: var(--mes-workspace-font-sans);
+  --nav-weight: 400;
+  --nav-weight-active: 500;
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+#app .layout-main.ruoyi-app-main:has(> .distributed) { background: #f6f8fc !important; }
+#app .layout-container:has(.distributed) .layout-menu :is(.el-menu-item, .el-sub-menu__title) {
+  font-weight: 400 !important;
+  border-radius: 6px !important;
+}
+#app .layout-container:has(.distributed) .layout-menu .el-menu-item.is-active {
+  color: #254aca !important;
+  background: #edf2ff !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+#app .layout-container:has(.distributed) :is(.header-user__trigger,.ruoyi-breadcrumb__current,.layout-aside__chat-link) {
+  font-weight: 500 !important;
+}
+#app .distributed .heading h2 { font-weight: 550 !important; }
+#app .distributed .heading a { font-weight: 400 !important; color: var(--muted); }
+#app .distributed .heading a:hover { color: var(--blue); }
+.distributed .monitor-content :is(h3, b, strong, th) { font-weight: 500; }
+.distributed .monitor-content h3 { color: var(--ink); font-size: 16px; }
+.distributed .monitor-content section:not(.logs) {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  overflow: hidden;
+}
+.distributed .lucide { stroke-width: 1.65; flex-shrink: 0; }
+#app .layout-main .distributed .monitor-content .el-button {
+  height: 33px;
+  min-height: 33px;
+  padding: 0 13px;
+  margin: 0;
+  font-size: 13px !important;
+  font-weight: 450 !important;
+  color: var(--button-ink, #34435d) !important;
+  background: var(--button-bg, white) !important;
+  border-color: var(--button-line, #d6ddeb) !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  transform: none;
+  filter: none;
+  transition: background .16s, border-color .16s;
+}
+#app .distributed .el-button:where(:not(.is-disabled)):hover {
+  --button-bg: #f5f8ff;
+  --button-line: #b0bee4;
+  --button-ink: var(--blue);
+}
+#app .distributed .el-button--primary:not(.is-plain) {
+  --button-ink: white;
+  --button-line: transparent;
+  --button-bg: var(--blue);
+}
+#app .distributed .el-button--primary:not(.is-plain):not(.is-disabled):hover { --button-bg: #2042b9; }
+#app .distributed .el-button--danger:not(.is-disabled) { --button-ink: #b34248; }
+#app .distributed .el-button--danger:not(.is-disabled):hover { --button-bg: #fff5f5; --button-line: #efc4c6; }
+#app .distributed .monitor-content :is(.el-input__wrapper,.el-select__wrapper) {
+  border-radius: 6px !important;
+  box-shadow: inset 0 0 0 1px #d6ddeb !important;
+  background: #fff !important;
+}
+#app .distributed .monitor-content :is(.el-input__wrapper,.el-select__wrapper):focus-within,
+#app .distributed :is(button,a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 760px) {
+  #app .layout-main .distributed .monitor-content .el-button { padding: 0 8px; }
+  #app .layout-container:has(.distributed) .layout-breadcrumb > :not(.ruoyi-breadcrumb__current) { display: none; }
+}
+@media (max-width: 540px) {
+  #app .layout-container:has(.distributed) .layout-header__left { display: none; }
+  #app .layout-container:has(.distributed) .header-user { margin-left: auto; }
+}

@@ -181,7 +181,9 @@ public class MesSnapshotService {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("sysUsers", mapUsers(users, roleById));
         snapshot.put("sysRoles", mapRoles(roles, users));
-        snapshot.put("orders", mapOrders(orders, itemsByOrderId, planByOrderId, woByPlanId, deliveries, userById, materialById, runtime));
+        var customers = CustomerCatalog.buildList(users, roles, orders, deliveries, aftersaleCases);
+        var customerIds = customers.stream().collect(Collectors.toMap(c -> (String)c.get("name"), c -> (Integer)c.get("id")));
+        snapshot.put("orders", mapOrders(customerIds, orders, itemsByOrderId, planByOrderId, woByPlanId, deliveries, userById, materialById, runtime));
         snapshot.put("plans", mapPlans(plans, planItems, orderById, itemsByOrderId, userById, runtime));
         snapshot.put("workOrders", mapWorkOrders(workOrders, planById, orderById, itemsByOrderId, userById, dispatches, stepById, equipmentById));
         snapshot.put("dispatches", mapDispatches(dispatches, woById, userById, stepById, equipmentById, runtime));
@@ -199,7 +201,7 @@ public class MesSnapshotService {
         snapshot.put("aftersaleCases", mapAftersaleCases(aftersaleCases, orderById, itemsByOrderId, userById));
         snapshot.put("costSettlements", mapCostSettlements(settlements, woById, itemsByOrderId, orderById));
         snapshot.put("operationLogs", mapDbLogs(dbLogs, userById));
-        snapshot.put("customers", CustomerCatalog.buildList(orders, deliveries, aftersaleCases));
+        snapshot.put("customers", customers);
         snapshot.put("suppliers", buildSuppliers(purchaseOrders));
         snapshot.put("purchaseDemands", buildPurchaseDemands(inventories, materialById));
         snapshot.put("processGuide", buildProcessGuide(materials, materialById, routes, steps));
@@ -257,7 +259,7 @@ public class MesSnapshotService {
         return list;
     }
 
-    private List<Map<String, Object>> mapOrders(List<CustomerOrder> orders,
+    private List<Map<String, Object>> mapOrders(Map<String, Integer> customerIds, List<CustomerOrder> orders,
                                                   Map<Long, List<CustomerOrderItem>> itemsByOrderId,
                                                   Map<Long, ProductionPlan> planByOrderId,
                                                   Map<Long, WorkOrder> woByPlanId,
@@ -280,7 +282,8 @@ public class MesSnapshotService {
 
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", o.getOrderNo());
-            m.put("customerId", extra.getOrDefault("customerId", customerId(o.getCustomerName())));
+            m.put("customerId", customerIds.getOrDefault(Objects.toString(o.getCustomerName(), "").trim(), 0));
+            m.put("customerContact", o.getCustomerContact());
             m.put("customerName", o.getCustomerName());
             m.put("productModel", item != null ? item.getProductName() : extra.getOrDefault("productModel", ""));
             m.put("specification", item != null && item.getSpecification() != null ? item.getSpecification() : "");
@@ -1025,13 +1028,6 @@ public class MesSnapshotService {
             return (List<Map<String, Object>>) raw;
         }
         return orderOcrService.defaultAttachmentsForOrder(orderNo);
-    }
-
-    private int customerId(String customerName) {
-        if (customerName == null) {
-            return 0;
-        }
-        return Math.abs(customerName.hashCode() % 10000) + 1;
     }
 
     private String panelType(CustomerOrderItem item) {

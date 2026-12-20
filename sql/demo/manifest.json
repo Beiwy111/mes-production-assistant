@@ -100,12 +100,12 @@
   },
   "files": {
     "mes-demo.snapshot.json.gz": {
-      "sha256": "227dfddd9a554aca6540de8e2136c962fd23528d03d08ca4627c91ccb994d426",
-      "bytes": 191529
+      "sha256": "cad80a1e249f55ff0470c2c8a3dcae347906cb04bae74e3aacf6665157c9dd7d",
+      "bytes": 192593
     },
     "mes-demo.sql.gz": {
-      "sha256": "bfa8d723d4f9f19eea7f303c134fc0640e59d3d184fa5f6a1cdd4a3dbbb50ceb",
-      "bytes": 191897
+      "sha256": "75fa78c82c2ca9d74f1b163340fb39c4fbd7bd13ec8c0fd510142dd0c8d5fe7a",
+      "bytes": 193113
     }
   }
 }

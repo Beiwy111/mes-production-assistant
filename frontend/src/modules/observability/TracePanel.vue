@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Database, Monitor, Search, Server, Waypoints, FileCheck2 } from 'lucide-vue-next'
 import request from '@/utils/request'
-import { logFilter, matchTrace, reports, traceHistory } from './diagnostics'
+import { logFilter, matchTrace, reports, traceHistory, waterfall } from './diagnostics'
 
 const kind = ref('inventory')
 const receipt = ref(null)
@@ -17,11 +17,11 @@ const actions = { event: '图谱已消费', retry: '图谱重试', invalid: '异
 const steps = computed(() => {
   const r = receipt.value
   return [
-    [Monitor, '浏览器', reports[r.kind], '发起 GET 查询'],
+    [Monitor, '浏览器', reports[r.kind], 'GET'],
     [Waypoints, '统一入口', r.gateway || '未标识', host],
-    [Server, '应用节点', r.node || '未标识', '处理请求'],
+    [Server, '应用节点', r.node || '未标识', ''],
     [Database, '实际读库', r.route + ' ' + r.db, 'MySQL'],
-    [FileCheck2, '浏览器收到', r.count + ' 条', '往返 ' + r.ms + ' ms']
+    [FileCheck2, '返回结果', r.count + ' 条', '往返 ' + r.ms + ' ms']
   ]
 })
 let controller, timer
@@ -41,13 +41,13 @@ async function logs(params, signal, current = null, retries = 0) {
     if (!Array.isArray(data)) throw new Error()
     rows.value = data
     const found = matchTrace(current, data)
-    if (found) logNote.value = '已核对同一请求的应用节点、库号和返回码，服务端耗时 ' + found.detail + '。'
+    if (found) logNote.value = '已核对同一请求 · 服务端耗时 ' + found.detail
     else if (current && !data.length && retries > 0) {
-      logNote.value = '正在等待日志采集，稍后自动核对…'
+      logNote.value = '等待日志采集…'
       timer = setTimeout(() => logs(params, signal, current, retries - 1), 3000)
-    } else if (!data.length) logNote.value = '暂未查到记录，请稍后重查或核对编号。'
+    } else if (!data.length) logNote.value = '暂无关联记录'
     else if (current) logNote.value = '已查到关联记录，但未能完整核对节点、库号及返回码。'
-    else logNote.value = '查到 ' + data.length + ' 条关联记录，最多展示最近 50 条。'
+    else logNote.value = '查到 ' + data.length + ' 条关联记录'
   } catch {
     if (!signal.aborted) logNote.value = '暂时无法读取日志，请检查管理员权限和采集服务。'
   } finally {
@@ -97,7 +97,7 @@ onUnmounted(cancel)
   <div class="diagnostics">
     <section>
       <header>
-        <div><h3>追踪一次业务查询</h3><p>沿同一个请求编号，核对入口、处理节点、数据库和返回结果。</p></div>
+        <h3>请求路径</h3>
         <div class="tools">
           <el-select v-model="kind" :disabled="busy" aria-label="追踪业务" style="width:130px">
             <el-option v-for="(label, key) in reports" :key="key" :label="label" :value="key" />
@@ -110,7 +110,7 @@ onUnmounted(cancel)
           <ArrowRight v-if="i" class="arrow" />
           <article>
             <component :is="icon" /><small>{{ label }}</small>
-            <strong>{{ value }}</strong><small>{{ note }}</small>
+            <strong>{{ value }}</strong><small class="step-detail">{{ note }}</small>
           </article>
         </template>
       </div>
@@ -120,6 +120,15 @@ onUnmounted(cancel)
         <b>HTTP {{ receipt.http }} · 业务码 {{ receipt.code }}</b>
       </footer>
     </section>
+    <div v-if="waterfall(receipt).length" class="lab">
+      <section>
+        <header><h3>请求耗时瀑布图</h3><small>服务端计时 · 其余含网络和浏览器</small></header>
+        <div v-for="row in waterfall(receipt)" :key="row.name" class="compare">
+          <span>{{row.name}}</span><div class="track"><i :style="{marginLeft:row.left+'%',width:row.width+'%'}"></i></div>
+          <b>{{row.ms}} ms</b>
+        </div>
+      </section>
+    </div>
     <section>
       <header>
         <h3>关联日志</h3>

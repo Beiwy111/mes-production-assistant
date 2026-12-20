@@ -77,6 +77,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
+import request from '@/utils/request'
 import { Bell } from '@element-plus/icons-vue'
 import { useNotificationStore, NOTIF_TYPE } from '@/stores/notification.js'
 
@@ -115,6 +116,10 @@ const filtered = computed(() => {
 
 function handleClick(item) {
   store.markRead(item.id)
+  if (item.planReceipt) {
+    // An explicit click counts as an open. Polling and bulk read never send receipts.
+    request.post('/training/notifications/plan-open/' + item.planReceipt, null, { silent: true }).catch(() => {})
+  }
   if (item.link) router.push(item.link)
 }
 

@@ -1,18 +1,30 @@
 export const reports = { production: '生产报工', quality: '质检历史', inventory: '库存流水' }
 
+export function waterfall(receipt) {
+  if (!receipt?.timing) return []
+  const spans = Object.fromEntries([...receipt.timing.matchAll(/(session|history);dur=([0-9.]+)/g)]
+    .map(([, name, ms]) => [name, Number(ms)]))
+  const { session, history } = spans
+  if (![session, history].every(Number.isFinite)) return []
+  const total = Math.max(receipt.ms, session + history, 0.001)
+  return [['Redis 会话校验',0,session],['路由与历史查询',session,history],['其余往返耗时',session+history,total-session-history]]
+    .map(([name,start,duration]) => ({ name, ms: Math.max(0,duration).toFixed(2), left: 100*start/total, width: 100*Math.max(0,duration)/total }))
+}
+
 // Capture the same response that supplied the business data; discard the individual records.
-export async function traceHistory(client, kind, signal) {
+export async function traceHistory(client, kind, signal, primary = false) {
   if (!Object.hasOwn(reports, kind)) throw new Error('未知查询')
   const start = performance.now()
   const path = '/training/history/' + kind
   let receipt
   const data = await client.get(path, {
-    silent: true, signal, timeout: 10000, headers: { 'Cache-Control': 'no-cache' },
+    silent: true, signal, timeout: 10000, headers: { 'Cache-Control': 'no-cache', ...(primary ? { 'X-MES-Primary': 'true' } : {}) },
     transformResponse: [...client.defaults.transformResponse, (body, headers, http) => {
       receipt = {
         traceId: headers['x-trace-id'], node: headers['x-mes-instance'],
         gateway: /^nginx\b/i.test(headers.server) ? 'Nginx' : null,
-        db: headers['x-mes-db-server-id'], http, code: body?.code
+        db: headers['x-mes-db-server-id'], http, code: body?.code,
+        timing: headers['server-timing'] || ''
       }
       return body
     }]

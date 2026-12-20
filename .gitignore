@@ -42,6 +42,7 @@ Mobile-Phone-Defect/
 /doc-work/
 /deliverables/
 # Local execution evidence / runtime artifacts
+/backend/logs/
 *.log
 *.err
 .env

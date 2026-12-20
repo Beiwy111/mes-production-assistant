@@ -138,6 +138,10 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
                 respond(exchange,200,Map.of("configured",configured,"available",configured,"message",configured?"READY":"请配置新工作台的 Dify SUP 应用 API 密钥。",
                         "directChat",everyday.available(),"productionActions",true,"capabilities",services.capabilities(owner),"authorizationStamp",services.authorizationStamp(owner),"naturalLanguage",services.naturalLanguage(),"allowedOrderIds",services.legacyAllowed(owner)?orders.stream().sorted().toList():List.of(),"profiles",services.legacyAllowed(owner)?PROFILES.stream().sorted().toList():List.of()));return;
             }
+            if(path.equals("/assistant-workbench/runs/live")) {
+                method(exchange,"GET");
+                respond(exchange,200,liveRuns(owner));return;
+            }
             if(path.equals("/assistant-workbench/runs/stream")) {
                 method(exchange,"POST");JsonNode input=body(exchange,Set.of("text","orderPk","profile","sessionId","requestId","previousRunId"));
                 String text=field(input,"text",2000),order=null,profile=null,previous=null,generalAnswer=null;
@@ -202,12 +206,59 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
         requestsById.put(key,clock.instant().plusSeconds(600));
         String id=order==null?services.createNatural(owner,text,previous,generalAnswer):services.create(owner,order,profile);
         if(!id.matches("[a-f0-9-]{36}"))throw new Failure(503,"RUNTIME_UNAVAILABLE");
-        Run run=new Run(id,owner,session,clock.instant().plusSeconds(600));run.authorizationStamp=services.authorizationStamp(owner);runs.put(id,run);return run;
+        Run run=new Run(id,owner,session,clock.instant());run.authorizationStamp=services.authorizationStamp(owner);runs.put(id,run);return run;
     }
     private synchronized Run owned(String id,long owner){
         Run run=runs.get(id);if(run==null||run.owner!=owner||!run.expires.isAfter(clock.instant()))throw new Failure(404,"RUN_UNAVAILABLE");if(!Objects.equals(run.authorizationStamp,services.authorizationStamp(owner)))throw new Failure(403,"PERMISSION_CHANGED");return run;
     }
     private final Map<HttpExchange,TaskEventStream> eventStreams=new ConcurrentHashMap<>();
+    // Read only the observations accepted by this gateway. A monitor never
+    // starts an additional workflow, observation poll, or model request.
+    private Map<String,Object> liveRuns(long owner) {
+        Instant now=clock.instant();
+        List<Run> recent;
+        synchronized(this) {
+            recent=runs.values().stream().filter(r->r.owner==owner&&r.expires.isAfter(now))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        }
+        Collections.reverse(recent);
+        var data=new ArrayList<ObjectNode>();
+        if(!recent.isEmpty()){
+            String stamp=services.authorizationStamp(owner);
+            for(Run run:recent){
+                if(!Objects.equals(run.authorizationStamp,stamp))continue;
+                if(data.size()>=3&&!"RUNNING".equals(run.status))continue;
+                data.add(liveSnapshot(run));
+            }
+        }
+        return Map.of("at",now.toEpochMilli(),"runs",data);
+    }
+    private ObjectNode liveSnapshot(Run run) {
+        synchronized(run){
+            ObjectNode result=json.createObjectNode().put("runId",run.id).put("status",run.status)
+                .put("createdAt",run.createdAt.toEpochMilli()).put("invalidated",run.evidenceInvalidated);
+            if(run.finishedAt!=null)result.put("finishedAt",run.finishedAt.toEpochMilli());
+            if(run.evidenceInvalidated)return result;
+            if(run.supervisorStarted!=null)result.put("supervisorStarted",run.supervisorStarted);
+            var events=result.putArray("events");
+            if(run.workflow!=null){
+                result.put("truncated",run.workflow.path("truncated").asBoolean());
+                for(JsonNode event:run.workflow.path("events")){
+                    var row=events.addObject();
+                    for(String key:List.of("seq","agentId","taskId","kind","status","toolId","label","detail","at","fromAgent","toAgent"))
+                        if(event.hasNonNull(key))row.set(key,event.get(key));
+                }
+            }
+            var tasks=result.putArray("tasks");
+            run.taskResults.values().forEach(tasks::add);
+            if(run.result!=null&&"COMPLETED".equals(run.status)){
+                String reply=run.result.path("reply").asText("");
+                result.put("reply",reply.length()<=480?reply:reply.substring(0,480)+"…");
+                if(run.result.hasNonNull("verdict"))result.put("verdict",run.result.path("verdict").asText());
+            }
+            return result;
+        }
+    }
     private Map<String,Object> snapshot(Run run){synchronized(run){
         Map<String,Object> result=new LinkedHashMap<>();result.put("runId",run.id);result.put("status",run.status);result.put("sessionId",run.session);result.put("partialText",run.partialText.toString());result.put("agents",List.copyOf(run.agents.values()));
         if(run.result!=null)result.put("result",run.result);
@@ -337,6 +388,17 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
             }
             run.workflow=nextWorkflow;
             run.agents.putAll(agents);
+            // Preserve distinct receipts when the same expert is called again.
+            if(!run.evidenceInvalidated)for(JsonNode agent:agents.values()){
+                String key=agent.path("agentId").asText()+":"+agent.path("taskId").asText();
+                if(run.taskResults.size()>=NaturalLanguageRuntime.MAX_WORKFLOW_EVENTS&&!run.taskResults.containsKey(key))continue;
+                ObjectNode receipt=json.createObjectNode();
+                for(String field:List.of("agentId","taskId","status","startedAt","completedAt"))
+                    if(agent.hasNonNull(field))receipt.set(field,agent.get(field));
+                String text=agent.path("summary").asText("");
+                receipt.put("summary",text.length()<=300?text:text.substring(0,300)+"…");
+                run.taskResults.put(key,receipt);
+            }
             run.observationAccepted=poll;
         }
     }
@@ -486,7 +548,7 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
         synchronized(run){
             if(workflowObserved||run.workflow!=null)run.workflow=workflowEnvelope(run,true);
             if(run.evidenceInvalidated)return;
-            run.evidenceInvalidated=true;run.partialText.setLength(0);
+            run.evidenceInvalidated=true;run.partialText.setLength(0);run.taskResults.clear();
             for(var entry:run.agents.entrySet()){
                 JsonNode previous=entry.getValue();
                 if(previous.has("summary")||previous.has("evidence")||previous.has("steps"))entry.setValue(clearAgentEvidence(previous.deepCopy()));
@@ -501,6 +563,7 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
         synchronized(run) {
             if(!run.status.equals("RUNNING"))return false;
             run.status=status;
+            run.finishedAt=clock.instant();
             run.result=data;
             if(status.equals("COMPLETED")) {
                 run.supervisorCompleted=clock.instant().toString();
@@ -558,11 +621,14 @@ public final class WorkbenchGatewayServer implements AutoCloseable {
     private static final class Run {
         final String id,session;final long owner;final Instant expires;final Map<String,JsonNode> agents=new LinkedHashMap<>();
         final Map<String,JsonNode> sentAgents=new LinkedHashMap<>();
+        final Map<String,ObjectNode> taskResults=new LinkedHashMap<>();
+        final Instant createdAt;
+        Instant finishedAt;
         volatile String status="RUNNING",taskId;
         String authorizationStamp,supervisorStarted,supervisorCompleted;
         JsonNode result,workflow,sentWorkflow;final StringBuilder partialText=new StringBuilder();
         long observationStarted,observationAccepted;
         volatile boolean evidenceInvalidated;
-        Run(String id,long owner,String session,Instant expires){this.id=id;this.owner=owner;this.session=session;this.expires=expires;}
+        Run(String id,long owner,String session,Instant createdAt){this.id=id;this.owner=owner;this.session=session;this.createdAt=createdAt;this.expires=createdAt.plusSeconds(600);}
     }
 }

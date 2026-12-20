@@ -17,6 +17,8 @@ public class TrainingIdentity {
         if(!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes context))throw new BusinessException(401,"登录会话缺失");
         String token=jwt.extractTokenFromHeader(context.getRequest().getHeader("Authorization"));
         var session=token!=null&&jwt.validateToken(token)?auth.getLoginSession(token):null;
-        if(session==null||session.getUserId()==null||session.getUsername()==null||session.getRoleCode()==null)throw new BusinessException(401,"登录已失效，请重新登录");return session;
+        if(session==null||session.getUserId()==null||session.getUsername()==null||session.getRoleCode()==null)throw new BusinessException(401,"登录已失效，请重新登录");
+        context.getRequest().setAttribute("mes.session.verified",Boolean.TRUE);
+        return session;
     }
 }

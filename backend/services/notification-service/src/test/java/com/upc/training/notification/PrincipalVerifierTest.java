@@ -8,6 +8,20 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 class PrincipalVerifierTest {
+    @Test void receiptsAreBoundToTheSignedActionAndNotification() throws Exception {
+        var verifier = new PrincipalVerifier(secret,json);
+        String inbox = claim("MANAGER", Instant.now().getEpochSecond());
+        assertThatThrownBy(() -> verifier.verify(inbox,sign(inbox),"plans.open.42"))
+                .isInstanceOf(IllegalArgumentException.class);
+        String open = Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(
+                Map.of("username","manager-a","role","MANAGER","issuedAt",Instant.now().getEpochSecond(),
+                       "purpose","plans.open.42")));
+        assertThat(verifier.verify(open,sign(open),"plans.open.42").role()).isEqualTo("MANAGER");
+        assertThatThrownBy(() -> verifier.verify(open,sign(open),"plans.open.43"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> verifier.verify(open,sign(open)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
     @Test void signedUnicodeAccountIsAcceptedWithoutTrustingAnUnverifiedReplacement()throws Exception{String value=Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(Map.of("username","张 操作员","role","OPERATOR","issuedAt",Instant.now().getEpochSecond(),"purpose","notifications.read")));assertThat(new PrincipalVerifier(secret,json).verify(value,sign(value)).username()).isEqualTo("张 操作员");}
     final String secret="s".repeat(64);final ObjectMapper json=new ObjectMapper();
     String claim(String role,long time)throws Exception{return Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(Map.of("username","operator-a","role",role,"issuedAt",time,"purpose","notifications.read","nonce",UUID.randomUUID().toString())));}

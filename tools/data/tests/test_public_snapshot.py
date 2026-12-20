@@ -10,6 +10,18 @@ class PublicSnapshotTest(unittest.TestCase):
     def test_scrubs_nested_history_without_losing_quantities_or_references(self):
         row=self.policy().record('production_plan_history',{'snapshot_json':json.dumps({'planId':19,'quantity':100,'customerName':'原客户公司','phone':'13912345678','apiKey':'a-private-credential'},ensure_ascii=False)})
         result=json.loads(row['snapshot_json']);self.assertEqual(result['planId'],19);self.assertEqual(result['quantity'],100);self.assertNotIn('a-private-credential',row['snapshot_json']);self.assertNotIn('13912345678',row['snapshot_json'])
+    def test_aliases_link_order_contacts_without_exporting_personal_data(self):
+        customer='原客户公司'
+        user=dict(username='buyer',real_name='原联系人',customer_name=customer)
+        policy=PublicDataPolicy([user],[customer],[],'HASH')
+        profile=policy.record('user',user)
+        order=policy.record('customer_order',dict(customer_name=customer,customer_contact='原联系人',customer_phone='13912345678'))
+        self.assertEqual(profile['customer_name'],order['customer_name'])
+        self.assertTrue(order['customer_contact'])
+        self.assertEqual(profile['real_name'],order['customer_contact'])
+        self.assertEqual('',order['customer_phone'])
+        self.assertNotIn('原联系人',str(order))
+        self.assertNotIn('演示',str(order))
     def test_import_target_never_accepts_the_original_or_training_database(self):
         for name in ['display_manufacturing','mes_training','mysql','mes_demo;DROP DATABASE x']:self.assertFalse(allowed_target_database(name))
         self.assertTrue(allowed_target_database('mes_demo'));self.assertTrue(allowed_target_database('mes_demo_verify_20261206'))

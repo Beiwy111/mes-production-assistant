@@ -13,7 +13,9 @@ public interface CommandCenterMapper {
     @Select("""
         SELECT o.order_id AS orderId, o.order_no AS orderNo, o.customer_name AS customerName,
                o.order_date AS orderDate, o.audit_status AS status, o.order_amount AS amount,
-               COALESCE(i.quantity,0) AS quantity, i.productNames
+               COALESCE(i.quantity,0) AS quantity, i.productNames,
+               CASE WHEN o.remark LIKE '[NAT-20261130]%' OR o.remark LIKE '[PLAN-20261126-%'
+                      OR o.remark LIKE '[PLAN-20261127-%' THEN 1 ELSE 0 END AS generatedBatch
         FROM customer_order o
         LEFT JOIN (SELECT order_id, SUM(quantity) AS quantity,
                    GROUP_CONCAT(DISTINCT product_name SEPARATOR ' / ') AS productNames

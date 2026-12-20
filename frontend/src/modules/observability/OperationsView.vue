@@ -1,6 +1,6 @@
 <template>
   <main class="operations">
-    <header><div><h2>运行监控</h2><small>最近采样 {{ fmt(latest?.at) }}</small></div>
+    <header><div><small>最近采样 {{ fmt(latest?.at) }}</small></div>
       <div class="controls"><el-select v-model="node" aria-label="采样节点" style="width:155px" @change="refresh"><el-option v-for="n in nodes" :key="n" :value="n" :label="n" /></el-select>
       <el-select v-model="hours" aria-label="历史时段" style="width:130px" @change="refresh"><el-option v-for="h in [1,6,24,168]" :key="h" :value="h" :label="`最近 ${h} 小时`" /></el-select>
       <el-button @click="refresh">刷新</el-button></div>
@@ -12,7 +12,7 @@
       <article><small>待消费 / 延迟重试</small><strong>{{ latest?.ready ?? '—' }} / {{ latest?.retry ?? '—' }}</strong></article>
       <article><small>当前节点请求 P95</small><strong>{{ p95 == null ? '—' : Math.round(p95) + ' ms' }}</strong></article>
     </div>
-    <OperationsTrend :points="points" />
+    <OperationsTrend v-if="!faultOnly" :points="points" />
     <section class="panel">
       <div class="line"><h3>故障与恢复</h3><el-select v-model="status" aria-label="告警状态" style="width:130px" @change="latestPage"><el-option label="全部记录" value="ALL" /><el-option label="活动告警" value="ACTIVE" /><el-option label="已恢复" value="RESOLVED" /></el-select></div>
       <el-table :data="alerts" size="small" empty-text="此范围内没有告警">
@@ -47,6 +47,7 @@ import {computed,nextTick,onMounted,onUnmounted,ref} from 'vue'
 import request from '@/utils/request'
 import OperationsTrend from './OperationsTrend.vue'
 import OperationsLogs from './OperationsLogs.vue'
+defineProps({faultOnly:Boolean})
 const states={HEALTHY:'正常',LAGGING:'复制落后',UNREACHABLE:'从库不可达',SOURCE_UNKNOWN:'主库读数未知',GTID_UNKNOWN:'GTID 未知',PROBE_ERROR:'探测失败',UNKNOWN:'读数未知',DISABLED:'未启用',DOWN:'图谱不可读',DOWN_BACKLOG:'图谱不可读，消息积压',CATCHING_UP:'图谱正在追平',BACKLOG:'图谱消息积压',INVALID:'存在异常消息'}
 const label=s=>states[s] || '等待读数'
 const kind=k=>k==='MYSQL_REPLICA'?'MySQL 复制':'Neo4j 图谱同步'

@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit;
 @ConditionalOnProperty(name="mes.training.events.enabled",havingValue="true")
 public class TrainingEventConfiguration {
     public static final String EXCHANGE="mes.training.events";
+    // Dashboard invalidations have no inbox payload. Keep them off the notification queue.
+    public static final String DASHBOARD_EXCHANGE="mes.training.dashboard";
     @Bean OutboxStore trainingOutbox(JdbcTemplate db,ObjectMapper json,PlatformTransactionManager tx){return new OutboxStore(db,json,tx);}
     @Bean TrainingEvents trainingEvents(OutboxStore store){return new TrainingEvents(store);}
     @Bean CachingConnectionFactory trainingRabbitConnectionFactory(@Value("${mes.training.rabbit.host}")String host,@Value("${mes.training.rabbit.port:5672}")int port,@Value("${mes.training.rabbit.username}")String user,@Value("${mes.training.rabbit.password}")String password){
@@ -35,7 +37,9 @@ public class TrainingEventConfiguration {
         return new OutboxRelay(store,body->{
             var event=json.readTree(body);String id=event.path("eventId").asText();var correlation=new CorrelationData(id+"-"+UUID.randomUUID());
             var props=new MessageProperties();props.setContentType("application/json");props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);props.setMessageId(id);props.setHeader("traceId",event.path("traceId").asText());
-            template.send(EXCHANGE,event.path("eventType").asText(),new Message(body.getBytes(StandardCharsets.UTF_8),props),correlation);
+            String type=event.path("eventType").asText();
+            String destination=BusinessEvent.ORDER_CHANGED.equals(type) ? DASHBOARD_EXCHANGE : EXCHANGE;
+            template.send(destination,type,new Message(body.getBytes(StandardCharsets.UTF_8),props),correlation);
             if(!correlation.getFuture().get(3,TimeUnit.SECONDS).isAck()||correlation.getReturned()!=null)throw new IllegalStateException("Broker has not confirmed a routed durable event");
         });
     }
